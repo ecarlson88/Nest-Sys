@@ -1,0 +1,4 @@
+# Copied to thermostats as they are: a carriage return breaks them there,
+# and a checkout on Windows adds them otherwise.
+*.sh text eol=lf
+/crates/*/rootfs/** text eol=lf
