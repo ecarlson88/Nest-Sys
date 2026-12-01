@@ -1,0 +1,10 @@
+#
+#    nest-launcher: in place of nlclient's rule, restart the app launcher if
+#    it ever exits. There is deliberately no recovery program here: Nest's can
+#    factory reset a unit.
+#
+
+check process nest-launcher with pidfile /var/run/nest-launcher.pid
+  start program = "/etc/init.d/nest-launcher monit_start" with timeout 60 seconds
+  stop program = "/etc/init.d/nest-launcher monit_stop" with timeout 60 seconds
+  if 5 restarts within 20 cycles then unmonitor

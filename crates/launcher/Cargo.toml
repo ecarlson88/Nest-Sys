@@ -1,0 +1,12 @@
+[package]
+name = "launcher"
+version = "0.1.0"
+edition.workspace = true
+description = "The Nest's home screen: a list of control surface apps, one run at a time, and the launcher's own settings"
+
+[dependencies]
+nest-ui = { path = "../nest-ui" }
+serde_json = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

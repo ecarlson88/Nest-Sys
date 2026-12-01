@@ -9,6 +9,7 @@ members = [
   "crates/nestlocal",
   "crates/nestlocal-theme",
   "crates/nest-ui",
+  "crates/launcher",
 ]
 
 [workspace.package]

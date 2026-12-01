@@ -1,0 +1,241 @@
+//! The launcher on the unit: the framebuffer and the ring, the apps in
+//! /media/data/apps, run in place of the thermostat at boot.
+//!
+//!     nest-launcher [--apps /media/data/apps]
+//!         [--state /media/data/launcher/state.json]
+//!         [--fb /dev/fb0] [--input /dev/input] [--no-boot-app]
+//!
+//! At boot it starts the app last used (catalog, state), unless
+//! --no-boot-app. To start an app it shows "Starting …", lets go of the
+//! framebuffer and the input devices, runs the app until it ends, then
+//! takes them back and shows the list. The console stays in graphics mode
+//! and the backlight stays the launcher's throughout; while an app runs,
+//! the app sets it, and the launcher's level is put back after.
+//!
+//! It runs until SIGTERM or SIGINT, stopping a running app first, then
+//! puts back what the display showed.
+//!
+//! Not yet here (tools/launcher/PLAN.md, phase 4): keeping the unit awake,
+//! and keeping nlclient from starting; both are settled on hardware first.
+
+use std::process::ExitCode;
+
+#[cfg(target_os = "linux")]
+mod unit {
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::Ordering;
+    use std::time::{Duration, Instant};
+
+    use launcher::catalog::Catalog;
+    use launcher::home::{Action, Home};
+    use launcher::state::State;
+    use launcher::Launcher;
+    use nest_ui::device::{stop_flag, Backlight, Beeper, Console, Framebuffer, Inputs, Tones};
+    use nest_ui::look::status;
+
+    pub struct Args {
+        apps: PathBuf,
+        state: PathBuf,
+        fb: PathBuf,
+        input: PathBuf,
+        boot_app: bool,
+    }
+
+    pub fn parse() -> Result<Args, String> {
+        let mut a = Args {
+            apps: "/media/data/apps".into(),
+            state: "/media/data/launcher/state.json".into(),
+            fb: "/dev/fb0".into(),
+            input: "/dev/input".into(),
+            boot_app: true,
+        };
+        let mut it = std::env::args().skip(1);
+        while let Some(arg) = it.next() {
+            let mut value = || it.next().ok_or(format!("{arg} needs a value"));
+            match arg.as_str() {
+                "--apps" => a.apps = value()?.into(),
+                "--state" => a.state = value()?.into(),
+                "--fb" => a.fb = value()?.into(),
+                "--input" => a.input = value()?.into(),
+                "--no-boot-app" => a.boot_app = false,
+                s => return Err(format!("unknown option {s}")),
+            }
+        }
+        Ok(a)
+    }
+
+    fn at(path: &Path, e: std::io::Error) -> std::io::Error {
+        std::io::Error::new(e.kind(), format!("{}: {e}", path.display()))
+    }
+
+    /// The display and the ring, while the launcher has them.
+    struct Screen {
+        fb: Framebuffer,
+        inputs: Inputs,
+    }
+
+    impl Screen {
+        fn open(a: &Args) -> std::io::Result<Screen> {
+            let fb = Framebuffer::open(&a.fb).map_err(|e| at(&a.fb, e))?;
+            let inputs = Inputs::open(&a.input).map_err(|e| at(&a.input, e))?;
+            Ok(Screen { fb, inputs })
+        }
+
+        /// Opened again after an app, which may take a moment to let go.
+        fn reopen(a: &Args) -> std::io::Result<Screen> {
+            let mut tries = 0;
+            loop {
+                match Screen::open(a) {
+                    Ok(s) => return Ok(s),
+                    Err(e) if tries >= 20 => return Err(e),
+                    Err(_) => {
+                        tries += 1;
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                }
+            }
+        }
+
+        /// Lets go, leaving `canvas` on the display for the app to draw over.
+        fn hand_over(mut self, canvas: &nest_ui::canvas::Canvas) {
+            self.fb.show(canvas);
+            self.fb.keep_shown();
+        }
+    }
+
+    /// The Info page's rows: the launcher's version, this unit's address,
+    /// the Wi-Fi signal.
+    fn info() -> Vec<(String, String)> {
+        let mut rows = vec![("Launcher".to_owned(), env!("CARGO_PKG_VERSION").to_owned())];
+        // The address the unit would reach the world from (nothing is sent).
+        let address = std::net::UdpSocket::bind("0.0.0.0:0")
+            .and_then(|s| s.connect("192.0.2.1:9").and(s.local_addr()))
+            .map_or_else(|_| "No network".to_owned(), |a| a.ip().to_string());
+        rows.push(("This unit".into(), address));
+        if let Some(signal) = wifi_signal() {
+            rows.push(("Wi-Fi signal".into(), signal));
+        }
+        rows
+    }
+
+    /// The Wi-Fi signal level from /proc/net/wireless, in dBm.
+    fn wifi_signal() -> Option<String> {
+        let text = std::fs::read_to_string("/proc/net/wireless").ok()?;
+        let line = text.lines().skip(2).find(|l| l.contains(':'))?;
+        let (name, rest) = line.split_once(':')?;
+        let level = rest.split_whitespace().nth(2)?.trim_end_matches('.');
+        Some(format!("{} dBm ({})", level, name.trim()))
+    }
+
+    pub fn run(a: Args) -> std::io::Result<()> {
+        let stop = stop_flag();
+        let catalog = Catalog::load(&a.apps, true);
+        for (id, why) in &catalog.skipped {
+            println!("nest-launcher: {}: not an app: {why}", a.apps.join(id).display());
+        }
+        println!("nest-launcher {}: {} app(s) in {}", env!("CARGO_PKG_VERSION"), catalog.apps.len(), a.apps.display());
+        let state = State::load(&a.state);
+        let boot = if a.boot_app { state.boot_app(catalog.apps.iter().map(|x| x.id.as_str())) } else { None };
+        // Before the framebuffer, which lights a dark backlight up.
+        let mut backlight = Backlight::open();
+        let _console = Console::graphics();
+        let mut screen = Some(Screen::open(&a)?);
+        let beeper = Beeper::open();
+        let tones = Tones::default();
+        let mut launcher = Launcher::new(Home::new(catalog, state, 0));
+        launcher.home.info = info();
+        let mut pending = boot.and_then(|id| launcher.home.catalog.index_of(&id)).map(Action::Launch);
+        let mut checked = Instant::now();
+        let mut refreshed = Instant::now();
+        while !stop.load(Ordering::SeqCst) {
+            if let Some(Action::Launch(i)) = pending.take().or_else(|| launcher.take_action()) {
+                let app = launcher.home.catalog.apps[i].clone();
+                launcher.home.starting(i);
+                save(&mut launcher, &a.state);
+                println!("nest-launcher: starting {} ({})", app.name, app.exec.display());
+                if let Some(b) = &mut backlight {
+                    b.set(launcher.home.state.brightness as f32 / 100.0);
+                }
+                status(&mut launcher.canvas, &format!("Starting {}…", app.name), "");
+                if let Some(s) = screen.take() {
+                    s.hand_over(&launcher.canvas);
+                }
+                let ended = launcher::run::run(&app, stop);
+                println!("nest-launcher: {} ended after {} ms: {:?}", app.name, ended.ran_ms, ended.outcome);
+                let t = launcher.now_ms();
+                launcher.home.returned(i, ended.ran_ms, ended.outcome, t);
+                save(&mut launcher, &a.state);
+                if stop.load(Ordering::SeqCst) {
+                    break;
+                }
+                screen = Some(Screen::reopen(&a)?);
+                if let Some(b) = &mut backlight {
+                    // The app set it as it liked: the launcher's again.
+                    b.check();
+                }
+                launcher.home.info = info();
+                launcher.redraw();
+                continue;
+            }
+            let Some(s) = &mut screen else { break };
+            let wait = if launcher.animating() { 8 } else { 30 };
+            for input in s.inputs.wait(wait) {
+                launcher.input(input);
+            }
+            if launcher.step() {
+                s.fb.show(&launcher.canvas);
+            }
+            for sound in launcher.take_sounds() {
+                if let (Some(b), Some(tone)) = (&beeper, tones.of(sound)) {
+                    b.play(tone);
+                }
+            }
+            save(&mut launcher, &a.state);
+            if let Some(b) = &mut backlight {
+                b.set(launcher.home.backlight());
+                if checked.elapsed() >= Duration::from_secs(2) {
+                    checked = Instant::now();
+                    b.check();
+                }
+            }
+            if refreshed.elapsed() >= Duration::from_secs(5) {
+                refreshed = Instant::now();
+                launcher.home.info = info();
+            }
+        }
+        // screen, _console and backlight put the display back as they go.
+        Ok(())
+    }
+
+    fn save(launcher: &mut Launcher, path: &Path) {
+        if launcher.home.take_save() {
+            if let Err(e) = launcher.home.state.save(path) {
+                eprintln!("nest-launcher: {}: {e}", path.display());
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn main() -> ExitCode {
+    let args = match unit::parse() {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("nest-launcher: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    match unit::run(args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("nest-launcher: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn main() -> ExitCode {
+    eprintln!("nest-launcher runs on the unit; on a computer, use the simulator (launcher-sim)");
+    ExitCode::from(2)
+}
