@@ -1,0 +1,308 @@
+# Building apps for the launcher
+
+How to write an app for the Nest launcher and put it on a unit. Written for
+people and coding agents who have not seen this repository. The contract is
+read from the launcher's code, and the example was built (with Rust alone, on
+Windows), installed and run on a gen 3 by these steps on 2026-12-01; what was
+not tried says so.
+
+Start from [`crates/nest-ui/examples/hello.rs`](../../crates/nest-ui/examples/hello.rs):
+a whole app in one file, which runs in a browser and on a unit.
+
+## What an app is
+
+A program and a folder:
+
+```text
+/media/data/apps/<id>/      the app's folder: settings and data
+    app.json                required
+    icon.png                optional
+/media/scratch/.nest-apps/<program>      the program
+```
+
+The launcher lists every folder in `/media/data/apps` that holds an
+`app.json`. One app runs at a time, as root, and has the whole screen, ring,
+click, backlight and piezo until it ends.
+
+### app.json
+
+```json
+{ "name": "Hello", "exec": "/media/scratch/.nest-apps/hello", "args": [] }
+```
+
+- `name`: shown in the list (the folder's name if left out).
+- `exec`: an absolute path. Required. **Programs go in
+  `/media/scratch/.nest-apps`.** `/media/data` is mounted noexec, so a
+  program there does not start; a crash of the launcher also leaves an app
+  from elsewhere running.
+- `args`: optional, a list of text.
+
+A folder whose `app.json` cannot be used is left off the list, and the
+launcher's **Info** page and log say why. If `exec` does not exist, the app
+is listed as "Not installed" and cannot be started.
+
+The folder's name is the app's id. Pick one that will not change, in lower
+case. `.boot` is taken, as are names that begin with a dot.
+
+### icon.png
+
+Square, at most 512x512, with transparency; 256x256 is plenty. Drawn on
+black, about 183 pixels across in the middle of the list. Without one the
+list shows the name's initials. **Do not commit other companies' logos to
+this repository** (it is public); put them on the unit only.
+
+## What the launcher promises
+
+- Your program starts with its folder as working directory,
+  `NEST_APP_DIR` set to that folder, and `args`.
+- The framebuffer and input devices are free: the launcher has let go of
+  them. It keeps the console in graphics mode.
+- The unit is awake and on Wi-Fi. At boot Wi-Fi may come up **after** your
+  app has started: keep trying, never give up.
+- stdout and stderr go to `/tmp/nest-launcher.log`. That is RAM, with no
+  limit: log when something changes, never once per retry or frame. Never
+  log passwords.
+- If the launcher is stopping it sends SIGTERM and waits 3 s, then SIGKILL.
+
+## What your app must do
+
+1. **Leave on a long hold** (3 s), from every screen, including "connecting"
+   and error screens. Show `look::exit_arc` while the hold builds, from the
+   ordinary hold (0.7 s) on, and say "Hold to exit" somewhere. The launcher
+   cannot see the hold while your app has the ring. An app that does not do
+   this traps its user.
+2. **Exit with status 0** to mean "back to the list". Any other status, or a
+   signal, shows "<name> stopped" with the reason.
+3. **Handle SIGTERM** (`device::stop_flag()`), and stop within 3 s.
+4. **Never block the loop that reads the ring**: network and disk on another
+   thread. Give every connection, read and reply a time limit, and everything
+   kept from the network a size limit.
+5. **Start no other programs that outlive you.** The launcher waits only for
+   the one it started.
+6. **Keep your files in `NEST_APP_DIR`** and write them whole: to `x.new`,
+   `sync_all`, then rename over `x`. A power cut is the normal way to turn
+   the unit off. Files with secrets: mode 600. `link::save` in
+   `crates/surface/src/link.rs` (`feature/qsys`) does all of it. The volume has 20 MB for
+   every app together.
+
+The last app started is started again at boot. If it fails within 10 s of
+starting twice in a row, the launcher stays on the list instead.
+
+## What it should do, to feel like the others
+
+- Turn clockwise: forward or up. Lists move one step per two detents
+  (`input::ListGear`), levels one per detent. A turn is 60 detents.
+- A click acts; a hold (0.7 s) goes back or opens a menu.
+- `look` has the colours, the wheel (`drum`), dots, the edge arc and a
+  message page (`status`). Inter is the font, in three weights.
+- Sounds: `Tick` for a step, `End` against an end, silent on a click.
+- **The screen goes off after a while**, and the first input after only wakes
+  it and does nothing else. Nothing does this for you: `device::Backlight`
+  sets the level, and it fades over about 2 s, so do not draw something new
+  as it goes. `crates/surface` (`feature/qsys`) is the example; `hello` leaves it on.
+- Draw only when something changed. A whole frame takes about 10 ms to draw
+  and 24 ms to show (about 29 a second at most).
+
+## The unit
+
+- i.MX6 SoloX, one ARMv7 core (hard float, NEON), 500 MB of memory of which
+  about 240 MB is free. Linux 4.1.
+- The face is a 480x480 circle. `Canvas` is upright; `device::Framebuffer`
+  turns it for the panel. Only the circle shows: call `mask_round`.
+- **Build static** for `armv7-unknown-linux-musleabihf`. Do not depend on the
+  unit's libraries. There is no Python, Lua, Perl or Node on it; a shell
+  script works as `exec`, but has no way to draw.
+- There is a `curl` and an `openssl`, as old as the firmware, and a handful
+  of CA certificates. For TLS bring your own, in the program (not tried).
+- The shell is dash, the tools toybox 0.8.5, with surprises: **`mkdir`
+  succeeds on a folder that exists**, `which` says nothing for what is not
+  there. No scp and no sftp.
+- **The kernel has no IP multicast.** Joining a group works but tells the
+  network nothing, so most access points then forward none of it. mDNS does
+  arrive (its group is forwarded anyway). For any other group send the IGMP
+  reports yourself: `crates/qsys/src/discover.rs` (`feature/qsys`) does.
+- The clock is right only once nestlocal has set it over the network, some
+  seconds after Wi-Fi is up; before that it can be 1969 or 2000. Measure time
+  with `Instant`.
+- No light or presence sensors: they are silent without the wall base.
+- Anything on the network can be hostile: limit sizes, and test with
+  malformed data.
+
+## Building
+
+Rust, with the ARM target:
+
+```sh
+rustup target add armv7-unknown-linux-musleabihf
+```
+
+A new app in this repository is a crate in `crates/` (add it to `members` in
+`Cargo.toml`) depending on `nest-ui = { path = "../nest-ui" }`. From another
+repository, depend on it by git:
+
+```toml
+nest-ui = { git = "https://github.com/ecarlson88/Nest-Sys", branch = "feature/launcher" }
+```
+
+(Not tried.) The program can also be in any other language that builds to a
+static ARMv7 binary and draws to `/dev/fb0` itself.
+
+**In a browser first.** Keep the app's state machine free of the display,
+ring and clock, as `hello` does, and drive it from tests:
+
+```sh
+cargo test -p nest-ui --example hello
+cargo run -p nest-ui --example hello     # then http://127.0.0.1:8480
+```
+
+The mouse wheel turns the ring (two notches a list step), a click or Space
+is the click.
+
+**For the unit**, with cargo-zigbuild where there is one (Linux, macOS; not
+tried for an app yet):
+
+```sh
+cargo zigbuild --release --target armv7-unknown-linux-musleabihf -p nest-ui --example hello
+```
+
+or with nothing but Rust (as on Windows, in Git Bash), if the app is all
+Rust:
+
+```sh
+export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER=rust-lld
+export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_RUSTFLAGS="-Clinker-flavor=ld.lld -Clink-self-contained=yes"
+cargo build --release --target armv7-unknown-linux-musleabihf -p nest-ui --example hello
+```
+
+The program is
+`target/armv7-unknown-linux-musleabihf/release/examples/hello` (for a crate's
+own program, without `examples/`). Use `--profile thermostat` for a smaller
+one.
+
+Tests can run on the unit too, and should before an app is called done: build
+them with `cargo test --no-run`, send one with `ssh ... "cat > FILE"`, and run
+it there. Things have
+passed on a PC and failed there.
+
+## Putting it on a unit
+
+The unit needs the launcher (`crates/launcher/install-unit.sh`, see
+[BOOT.md](BOOT.md)) and SSH. Keep `app.json`, and `icon.png` if it has one, in
+a folder named as the app's id:
+
+```sh
+export SSH_OPTS="-i $HOME/.ssh/unfr0zen -o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa"
+unit=192.0.2.10        # the unit's address
+on() { ssh $SSH_OPTS "root@$unit" "$@"; }
+
+# 1. Program, app.json and icon: copied, checked, then moved into place.
+#    Nothing else on the unit is touched, and nothing restarted.
+sh crates/launcher/install-app.sh $unit path/to/hello target/armv7-unknown-linux-musleabihf/release/examples/hello
+
+# 2. A NEW app only: the launcher reads the list as it starts. This ends the
+#    app that is open, and starts the last one used again. So look first, and
+#    ask whoever is using it:
+on 'ls -l /proc/[0-9]*/exe 2>/dev/null | grep "/.nest-apps/" | grep -v nest-launcher || echo none'
+on /etc/init.d/nest-launcher restart
+```
+
+- **A new version of a program needs no restart:** it is used the next time
+  the app is started. One that is running goes on as it was.
+- Settings and an icon already on the unit are kept; `app.json` is replaced.
+- It refuses a program that another app's `app.json` names.
+- Every SSH login takes about 10 s (the unit looks up the computer's name):
+  give it 20 s before deciding the unit is gone.
+- The log: `on tail -n 40 /tmp/nest-launcher.log` (the one before it, from
+  the last launcher start, is `.log.old`).
+- To take an app off: `on rm -r /media/data/apps/hello` and its program, then
+  restart the launcher. **Write such paths out in full: `rm -r` with a
+  variable that is empty has the whole volume, settings and Wi-Fi included.**
+- To run one by hand over SSH, without the launcher in the way (not tried):
+  `monit unmonitor nest-launcher`, `/etc/init.d/nest-launcher stop`, then
+  `NEST_APP_DIR=/media/data/apps/hello /media/scratch/.nest-apps/hello`;
+  after, `/etc/init.d/nest-launcher start` and `monit monitor nest-launcher`.
+
+### Pressing the ring from SSH
+
+To try **your own app, which controls nothing real**, with nobody at the
+unit. The presses go to whatever app is open, and are real: sent while Q-SYS
+was connected, they changed the design (a hold presses a momentary button
+rather than leaving). So check first that the app open is yours; to leave
+another, with its user's word, `kill -TERM` it. `event3` is the click and
+`event2` the ring on a gen 3 (`cat /proc/bus/input/devices` lists them):
+
+```sh
+on '
+z="\000\000\000\000\000\000\000\000"
+[ -n "$(pidof hello)" ] || exit 1
+key() { printf "$z\001\000\034\000\00$1\000\000\000$z\000\000\000\000\000\000\000\000" > /dev/input/event3; }
+key 1; sleep 4; key 0        # a long hold; "sleep 0.2" for a click
+'
+```
+
+## Working on one unit with others
+
+Several people or agents may share a unit. There is one screen, and one
+launcher.
+
+- Touch only your own app's folder and program. Never another app's, the
+  launcher's, `/etc`, monit's rules or nestlocal.
+- **Never restart the launcher or reboot while an app is open** without
+  asking the person using it: step 1 above, every time, right before.
+- Put test files in a folder of your own,
+  `/media/scratch/.nest-test-<id>`, and remove it by its full name.
+- Only one program at a time can have the USB console.
+- Do not start nlclient, and do not edit `/etc/init.d/nestlabs` or
+  `/etc/monit.d/nlclient.monitrc`: with Nest's own rule back and nlclient
+  not running, monit can **factory reset** the unit (BOOT.md).
+- There is also a thermostat in use in a house. Be sure which unit an address
+  is before doing anything: the hostname (`uname -n`) is its serial number;
+  ask Erik which is the spare.
+- The repository: branches and pull requests as `AGENTS.md` says. Pushing is
+  Erik's to say. Never commit device logs, dumps, keys, addresses, or Nest's
+  own scripts.
+
+## Before calling an app done
+
+- [ ] Long hold exits from every screen, with the arc, on the unit.
+- [ ] Exits 0 on quit; SIGTERM ends it within 3 s.
+- [ ] With the network unplugged, the far end gone, slow, and answering
+      rubbish: no freeze, no exit, and it recovers by itself.
+- [ ] Started at boot, before Wi-Fi is up.
+- [ ] An hour untouched: the log has not grown, and memory has not.
+- [ ] First touch after the screen is off only wakes it.
+- [ ] Power pulled while it saves: starts again, with the old or new settings.
+- [ ] No secret in the log, in `ps`, or in a file others can read.
+- [ ] Its tests pass on the PC and on the unit; fmt and clippy clean;
+      `pre-commit run` on the files changed.
+
+## Branches
+
+```text
+main                        unfr0zen, as upstream has it
+└─ feature/launcher         launcher, nest-ui, boot, this guide (shared)
+   ├─ feature/qsys          crates/qsys, crates/surface, tools/qsys
+   ├─ feature/app-openavc   tools/openavc, and its crate
+   ├─ feature/app-crestron  tools/crestron, and its crate
+   └─ feature/app-extron    tools/extron, and its crate
+```
+
+- **Shared code changes on `feature/launcher` only:** `crates/launcher`,
+  `crates/nest-ui`, `tools/launcher`. An app that needs something of them has
+  it made there first.
+- **It flows down, never up:** an app's branch takes it with
+  `git merge feature/launcher`, and is never merged into it. (Merged rather
+  than rebased, as the branches are shared and nothing is force-pushed.)
+- **An app's branch touches its own folders**, and `Cargo.toml` and
+  `Cargo.lock` for its crate. A conflict in `Cargo.lock`: take either side
+  and run `cargo check`.
+- Do not make `feature/launcher` from an app's branch by deleting the app:
+  merged back, that deletes it there too.
+
+## Other apps planned
+
+OpenAVC, Crestron and Extron have a branch each, with notes in
+`tools/<name>/HANDOFF.md`. Their ids on the spare are `openavc`, `crestron` and
+`extron`, listed as "Not installed" until their programs exist.
+(`feature/OpenAVC`, `feature/Crestron` and `feature/Extron` are the older
+branches the notes came from.)
