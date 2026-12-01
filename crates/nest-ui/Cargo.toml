@@ -1,0 +1,13 @@
+[package]
+name = "nest-ui"
+version = "0.1.0"
+edition.workspace = true
+description = "The Nest's round screen, ring, click, backlight and piezo, and the look the control surface apps share"
+
+[dependencies]
+fontdue = { version = "0.9", default-features = false, features = ["std"] }
+png = "0.17"
+
+# The unit's framebuffer and input devices (src/device.rs).
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"

@@ -3522,6 +3522,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "nest-ui"
+version = "0.1.0"
+dependencies = [
+ "fontdue",
+ "libc",
+ "png 0.17.16",
+]
+
+[[package]]
 name = "nestlocal"
 version = "0.1.0"
 dependencies = [

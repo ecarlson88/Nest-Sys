@@ -8,6 +8,7 @@ members = [
   "crates/unfr0zen-gui",
   "crates/nestlocal",
   "crates/nestlocal-theme",
+  "crates/nest-ui",
 ]
 
 [workspace.package]
