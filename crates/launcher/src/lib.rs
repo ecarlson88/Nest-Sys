@@ -11,6 +11,7 @@
 
 pub mod catalog;
 pub mod home;
+pub mod package;
 pub mod render;
 #[cfg(unix)]
 pub mod run;

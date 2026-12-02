@@ -1,0 +1,227 @@
+//! The app package: one `.nestapp` file per app, a gzip-compressed tar.
+//!
+//! Its members are `manifest.json` (the format, the app's id and version,
+//! and the SHA-256 and mode of every other member), `manifest.sig` (the
+//! manifest's Ed25519 signature, if signed), `app.json` (what the app is),
+//! `icon.png` (optional), and the app's programs and data under `bin/`.
+//!
+//! [`pack`] builds one; [`keys`] holds the signing and the trusted keys.
+
+pub mod keys;
+pub mod pack;
+
+use std::fmt;
+
+use serde_json::Value;
+
+/// The device the launcher runs on.
+pub const DEVICE: &str = "diamond3";
+
+pub const MANIFEST: &str = "manifest.json";
+pub const SIGNATURE: &str = "manifest.sig";
+pub const APP_JSON: &str = "app.json";
+pub const ICON: &str = "icon.png";
+
+/// The largest unpacked size of a whole package.
+pub const MAX_TOTAL: u64 = 100 << 20;
+/// The most entries a package may hold.
+pub const MAX_FILES: usize = 1000;
+/// The largest `app.json`, `manifest.json` or `manifest.sig`.
+pub const MAX_SMALL: u64 = 64 << 10;
+
+/// Why a package could not be packed, read or installed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Error(pub String);
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<std::io::Error> for Error {
+    fn from(error: std::io::Error) -> Error {
+        Error(error.to_string())
+    }
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+fn err<T>(message: impl Into<String>) -> Result<T> {
+    Err(Error(message.into()))
+}
+
+/// An app's id: 1 to 32 characters of `a-z`, `0-9` and `-`, not starting
+/// with `-`. `nest-launcher` is the launcher's own name, not an id.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Id(String);
+
+impl Id {
+    pub fn parse(text: &str) -> Result<Id> {
+        let valid = (1..=32).contains(&text.len())
+            && !text.starts_with('-')
+            && text.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+        if !valid {
+            return err(format!("bad app id {text:?}: 1 to 32 of a-z, 0-9 and -, not starting with -"));
+        }
+        if text == "nest-launcher" {
+            return err("nest-launcher is not an app id");
+        }
+        Ok(Id(text.to_string()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for Id {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// An app's version: 1 to 4 dot-separated numbers. Compared number by
+/// number with a missing number counting as 0, so `1.2` equals `1.2.0`;
+/// shown as it was written.
+#[derive(Clone, Debug)]
+pub struct Version {
+    numbers: [u32; 4],
+    text: String,
+}
+
+impl Version {
+    pub fn parse(text: &str) -> Result<Version> {
+        let bad = || Error(format!("bad version {text:?}: 1 to 4 dot-separated numbers"));
+        let mut numbers = [0u32; 4];
+        for (count, part) in text.split('.').enumerate() {
+            if count == 4 || part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(bad());
+            }
+            numbers[count] = part.parse().map_err(|_| bad())?;
+        }
+        Ok(Version { numbers, text: text.to_string() })
+    }
+}
+
+impl fmt::Display for Version {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+impl PartialEq for Version {
+    fn eq(&self, other: &Version) -> bool {
+        self.numbers == other.numbers
+    }
+}
+
+impl Eq for Version {}
+
+impl PartialOrd for Version {
+    fn partial_cmp(&self, other: &Version) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Version {
+    fn cmp(&self, other: &Version) -> std::cmp::Ordering {
+        self.numbers.cmp(&other.numbers)
+    }
+}
+
+/// What `app.json` says: the app's id, name, version, program and
+/// arguments, and the devices it runs on (any, if left out).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppMeta {
+    pub id: Id,
+    /// What the list shows; the id if left out.
+    pub name: String,
+    pub version: Version,
+    /// The program, relative to the app's package and inside `bin/`.
+    pub exec: String,
+    pub args: Vec<String>,
+    pub devices: Option<Vec<String>>,
+}
+
+impl AppMeta {
+    pub fn parse(bytes: &[u8]) -> Result<AppMeta> {
+        let value: Value = serde_json::from_slice(bytes).map_err(|e| Error(format!("{APP_JSON}: {e}")))?;
+        let field = |key: &str| value.get(key).and_then(Value::as_str);
+        let id = Id::parse(field("id").map_or_else(|| err(format!("{APP_JSON}: no id")), Ok)?)?;
+        let version = Version::parse(field("version").map_or_else(|| err(format!("{APP_JSON}: no version")), Ok)?)?;
+        let exec = field("exec").map_or_else(|| err(format!("{APP_JSON}: no exec")), Ok)?;
+        let inside_bin =
+            exec.starts_with("bin/") && exec.split('/').all(|part| !part.is_empty() && part != "." && part != "..");
+        if !inside_bin {
+            return err(format!("{APP_JSON}: exec {exec:?} must be a relative path inside bin/"));
+        }
+        let strings = |key: &str| -> Result<Option<Vec<String>>> {
+            match value.get(key) {
+                None => Ok(None),
+                Some(Value::Array(items)) => items
+                    .iter()
+                    .map(|item| item.as_str().map(str::to_string))
+                    .collect::<Option<Vec<_>>>()
+                    .map(Some)
+                    .map_or_else(|| err(format!("{APP_JSON}: {key} must be a list of strings")), Ok),
+                Some(_) => err(format!("{APP_JSON}: {key} must be a list of strings")),
+            }
+        };
+        let name = field("name").filter(|name| !name.is_empty()).unwrap_or(id.as_str()).to_string();
+        Ok(AppMeta {
+            id,
+            name,
+            version,
+            exec: exec.to_string(),
+            args: strings("args")?.unwrap_or_default(),
+            devices: strings("devices")?,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_are_lower_case_letters_digits_and_dashes() {
+        for ok in ["hello", "q-sys", "a1", &"x".repeat(32)] {
+            assert!(Id::parse(ok).is_ok(), "{ok}");
+        }
+        for bad in ["", "-a", "Hello", "a_b", "a.b", ".boot", "a/b", "nest-launcher", &"x".repeat(33)] {
+            assert!(Id::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn versions_compare_number_by_number() {
+        let v = |s| Version::parse(s).unwrap();
+        assert!(v("1.10") > v("1.9"));
+        assert_eq!(v("1.2"), v("1.2.0"));
+        assert!(v("2") > v("1.99.99.99"));
+        assert_eq!(v("1.2").to_string(), "1.2");
+        for bad in ["", "1.", ".1", "1..2", "1.2.3.4.5", "v1", "1.-2", "4294967296"] {
+            assert!(Version::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn app_json_needs_id_version_and_exec_inside_bin() {
+        let ok = AppMeta::parse(br#"{"id":"hello","version":"1.2.0","exec":"bin/hello"}"#).unwrap();
+        assert_eq!((ok.name.as_str(), ok.args.len(), ok.devices), ("hello", 0, None));
+        for bad in [
+            r#"{"version":"1","exec":"bin/x"}"#,
+            r#"{"id":"x","exec":"bin/x"}"#,
+            r#"{"id":"x","version":"1"}"#,
+            r#"{"id":"x","version":"1","exec":"/bin/x"}"#,
+            r#"{"id":"x","version":"1","exec":"bin/../x"}"#,
+            r#"{"id":"x","version":"1","exec":"x"}"#,
+            r#"{"id":"x","version":"1","exec":"bin/x","devices":"diamond3"}"#,
+        ] {
+            assert!(AppMeta::parse(bad.as_bytes()).is_err(), "{bad}");
+        }
+    }
+}

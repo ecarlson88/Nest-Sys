@@ -1,0 +1,52 @@
+//! Package signing: Ed25519 over `manifest.json`, with keys and signatures
+//! as base64 text (a private key file holds its 32-byte seed, a public one
+//! the 32-byte key, a signature the 64 bytes), as the app's own bundles.
+
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
+use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+
+use super::{err, Error, Result};
+
+/// The public keys whose signature a unit accepts with
+/// `--require-signature`, as base64 text. With none, it accepts no package.
+pub const TRUSTED: &[&str] = &[];
+
+/// A private key, as its 32-byte seed in base64.
+pub fn signing_key(text: &str) -> Result<SigningKey> {
+    match STANDARD.decode(text.trim()).ok().and_then(|seed| <[u8; 32]>::try_from(seed).ok()) {
+        Some(seed) => Ok(SigningKey::from_bytes(&seed)),
+        None => err("not a base64 Ed25519 key seed"),
+    }
+}
+
+/// A public key, as its 32 bytes in base64.
+pub fn verifying_key(text: &str) -> Result<VerifyingKey> {
+    let bytes = match STANDARD.decode(text.trim()).ok().and_then(|bytes| <[u8; 32]>::try_from(bytes).ok()) {
+        Some(bytes) => bytes,
+        None => return err("not a base64 Ed25519 public key"),
+    };
+    VerifyingKey::from_bytes(&bytes).map_err(|_| Error("not an Ed25519 public key".into()))
+}
+
+pub fn public_key_text(key: &SigningKey) -> String {
+    STANDARD.encode(key.verifying_key().to_bytes())
+}
+
+/// The signature of a manifest, as its 64 bytes in base64.
+pub fn sign(key: &SigningKey, manifest: &[u8]) -> String {
+    STANDARD.encode(key.sign(manifest).to_bytes())
+}
+
+/// Which of the trusted keys signed the manifest: its index in `trusted`.
+pub fn signer(manifest: &[u8], signature_text: &str, trusted: &[VerifyingKey]) -> Result<usize> {
+    let bad = || Error("bad signature".into());
+    let bytes = STANDARD.decode(signature_text.trim()).map_err(|_| bad())?;
+    let signature = Signature::from_slice(&bytes).map_err(|_| bad())?;
+    trusted.iter().position(|key| key.verify(manifest, &signature).is_ok()).ok_or_else(bad)
+}
+
+/// [`TRUSTED`] as keys.
+pub fn trusted() -> Vec<VerifyingKey> {
+    TRUSTED.iter().filter_map(|text| verifying_key(text).ok()).collect()
+}
