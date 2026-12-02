@@ -124,7 +124,7 @@ nest-launcher list               (id, name, version, signed|unsigned|-, problem)
   `list` says which apps are unsigned. `--require-signature` is what the
   catalog install will use.
 - The trusted keys are built into the launcher (`TRUSTED` in
-  `crates/launcher/src/package/keys.rs`), empty until Erik's is added.
+  `crates/launcher/src/package/keys.rs`): Erik's, since 2026-12-02.
 - `list` shows `signed` (by a trusted key), `unsigned`, or `-` for an app
   put on by hand, and replaces control characters in names and problems.
 

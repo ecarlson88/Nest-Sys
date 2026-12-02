@@ -10,7 +10,10 @@ use super::{err, Error, Result};
 
 /// The public keys whose signature a unit accepts with
 /// `--require-signature`, as base64 text. With none, it accepts no package.
-pub const TRUSTED: &[&str] = &[];
+pub const TRUSTED: &[&str] = &[
+    // Erik's app signing key (2026-12-02).
+    "rpM4ki72TzpUI5tnFdb21GUx6cpR6hMeR/0jcfLttTY=",
+];
 
 /// A private key, as its 32-byte seed in base64.
 pub fn signing_key(text: &str) -> Result<SigningKey> {

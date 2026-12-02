@@ -234,13 +234,13 @@ nest-app remove $unit hello                    # --keep-data keeps its settings
 `path/to/hello` holds `app.json`, and `icon.png` if there is one. The file is
 checked here before connecting, and one login installs it.
 
-**Pack unsigned for now.** A signed package (`nest-app keygen KEYFILE` once,
-then `pack ... --sign KEYFILE`) installs only where its public key is
-trusted: built into the launcher (`TRUSTED` in
-`crates/launcher/src/package/keys.rs`, empty until Erik's key is added) or
-given to the unit's `nest-launcher install` with `--trust PUBKEYFILE`.
-`nest-app install` passes no `--trust`, so with `TRUSTED` empty a signed
-package is refused on the unit. Keep the key file private.
+**Signing.** A signed package (`pack ... --sign KEYFILE`) installs only where
+its public key is trusted: built into the launcher (`TRUSTED` in
+`crates/launcher/src/package/keys.rs`, which holds Erik's key) or given to
+the unit's `nest-launcher install` with `--trust PUBKEYFILE`. `nest-app
+install` passes no `--trust`, so a package signed by any other key is
+refused on the unit; pack unsigned unless you hold Erik's key file. A new
+key is made with `nest-app keygen KEYFILE`. Keep key files private.
 
 By design, and not yet tried on a unit:
 

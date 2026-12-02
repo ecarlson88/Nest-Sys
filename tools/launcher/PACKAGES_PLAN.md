@@ -336,4 +336,4 @@ nest-app list UNIT
 
 - [ ] **Step 8: On the spare unit (Erik's PC; a cloud session cannot reach it).** Install the new launcher (`install-unit.sh`, reboot), then: pack and install `hello` → listed within about a second, no restart; install it again while it runs → it keeps running, the next start is the new one; `nest-app list`; `remove --keep-data` then install → its settings back; pull the power during an install (twice, at different moments) → after boot, the old or new version, `list` clean. Record results in `tools/launcher/HARDWARE.md` as tried or not.
 
-- [ ] **Step 9: Erik's key.** Erik runs `nest-app keygen` somewhere off the repository and keeps the private file safe; its public key goes in `TRUSTED` in `crates/launcher/src/package/keys.rs` (one line, with a comment naming it Erik's). Commit: `launcher: trust erik's app signing key`.
+- [x] **Step 9: Erik's key.** Erik runs `nest-app keygen` somewhere off the repository and keeps the private file safe; its public key goes in `TRUSTED` in `crates/launcher/src/package/keys.rs` (one line, with a comment naming it Erik's). Commit: `launcher: trust erik's app signing key`.
