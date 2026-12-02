@@ -15,6 +15,13 @@
 //! leftovers to remove or the new one with a step to finish. A running app
 //! keeps its old files: renaming does not touch open ones.
 //!
+//! An app put on by hand (`install-app.sh`) has its program as a file,
+//! `programs/<name>`, named by an absolute `exec`. A `programs/<id>` that is
+//! not a folder is not the store's: an install of `<id>` takes it over only
+//! when `apps/<id>/app.json` names it, moving it aside as `.old-<id>` like a
+//! program folder, and otherwise refuses; a remove or a recovery never
+//! touches one that the app's `app.json` does not name.
+//!
 //! Every change is marked by `apps/.changed`'s time moving; the launcher
 //! reads the apps again when it does.
 
@@ -171,6 +178,15 @@ pub fn install(
 /// `incoming`. Returns the version replaced.
 fn swap_in(layout: &Layout, id: &Id, incoming: &Path) -> Result<Option<String>> {
     let paths = Paths::new(layout, id);
+    if is_there(&paths.program) && !is_folder(&paths.program) && !names_program(&paths) {
+        return err(match program_of(layout, &paths.program) {
+            Some(other) => format!(
+                "{} is the program of the app {other}, installed by hand; nothing installed",
+                paths.program.display()
+            ),
+            None => format!("{} is a file no app names; nothing installed", paths.program.display()),
+        });
+    }
 
     // 1: staged under the app's id.
     fs::rename(incoming, &paths.stage).map_err(failed(id, &paths.stage))?;
@@ -201,8 +217,8 @@ fn swap_in(layout: &Layout, id: &Id, incoming: &Path) -> Result<Option<String>> 
     remove_file(&paths.stage.join(APP_JSON)).map_err(failed(id, &paths.stage))?;
     remove_file(&staged_icon).map_err(failed(id, &paths.stage))?;
 
-    // 5: the programs swapped.
-    if paths.program.exists() {
+    // 5: the programs swapped (a program file taken over moved aside too).
+    if is_there(&paths.program) {
         fs::rename(&paths.program, &paths.old).map_err(failed(id, &paths.old))?;
     }
     fs::rename(&paths.stage, &paths.program).map_err(failed(id, &paths.program))?;
@@ -212,9 +228,7 @@ fn swap_in(layout: &Layout, id: &Id, incoming: &Path) -> Result<Option<String>> 
     finish_metadata(&paths).map_err(failed(id, &paths.app))?;
 
     // 7: the old programs gone.
-    if paths.old.exists() {
-        fs::remove_dir_all(&paths.old).map_err(failed(id, &paths.old))?;
-    }
+    remove_old(&paths.old).map_err(failed(id, &paths.old))?;
     mark_changed(layout).map_err(failed(id, &layout.changed()))?;
     Ok(previous)
 }
@@ -243,38 +257,53 @@ fn finish_metadata(paths: &Paths) -> io::Result<()> {
 /// Removes the app `id`: first its `app.json`, so it leaves the list, then
 /// its programs, then its folder, or with `keep_data` renames the folder
 /// to `apps/.kept-<id>`, where a later install of the same id takes it
-/// back. Holds the lock, and runs [`recover`] first.
+/// back. Without `keep_data`, an id with only kept data left has that
+/// removed. Holds the lock, and runs [`recover`] first.
+///
+/// A program file (an app installed by hand) goes only when the app's
+/// `app.json` names it, and is moved aside before `app.json` goes: cut
+/// short, recovery puts it back while `app.json` is there.
 pub fn remove(layout: &Layout, id: &str, keep_data: bool) -> Result<()> {
     let id = Id::parse(id)?;
     let _lock = lock(layout)?;
     log(recover(layout));
     let paths = Paths::new(layout, &id);
-    if !paths.app.exists() && !paths.program.exists() {
+    if !is_folder(&paths.app) {
+        if !keep_data && is_folder(&paths.kept) {
+            fs::remove_dir_all(&paths.kept).map_err(failed(&id, &paths.kept))?;
+            sync_folder(&layout.apps).map_err(failed(&id, &layout.apps))?;
+            mark_changed(layout).map_err(failed(&id, &layout.changed()))?;
+            return Ok(());
+        }
         return err(format!("{id} is not installed"));
     }
 
-    if paths.app.exists() {
-        remove_file(&paths.app_json()).map_err(failed(&id, &paths.app_json()))?;
-        sync_folder(&paths.app).map_err(failed(&id, &paths.app))?;
-    }
-    // Moved aside first, so a remove cut short leaves `.old-<id>`, which
-    // recovery removes.
-    if paths.program.exists() {
+    let program_folder = is_folder(&paths.program);
+    let program_file = !program_folder && is_there(&paths.program) && names_program(&paths);
+    if program_file {
         fs::rename(&paths.program, &paths.old).map_err(failed(&id, &paths.old))?;
         sync_folder(&layout.programs).map_err(failed(&id, &layout.programs))?;
-        fs::remove_dir_all(&paths.old).map_err(failed(&id, &paths.old))?;
     }
-    if paths.app.exists() {
-        if keep_data {
-            if paths.kept.exists() {
-                fs::remove_dir_all(&paths.kept).map_err(failed(&id, &paths.kept))?;
-            }
-            fs::rename(&paths.app, &paths.kept).map_err(failed(&id, &paths.kept))?;
-        } else {
-            fs::remove_dir_all(&paths.app).map_err(failed(&id, &paths.app))?;
+    remove_file(&paths.app_json()).map_err(failed(&id, &paths.app_json()))?;
+    sync_folder(&paths.app).map_err(failed(&id, &paths.app))?;
+    // Moved aside first, so a remove cut short leaves `.old-<id>`, which
+    // recovery removes.
+    if program_folder {
+        fs::rename(&paths.program, &paths.old).map_err(failed(&id, &paths.old))?;
+        sync_folder(&layout.programs).map_err(failed(&id, &layout.programs))?;
+    }
+    if program_folder || program_file {
+        remove_old(&paths.old).map_err(failed(&id, &paths.old))?;
+    }
+    if keep_data {
+        if paths.kept.exists() {
+            fs::remove_dir_all(&paths.kept).map_err(failed(&id, &paths.kept))?;
         }
-        sync_folder(&layout.apps).map_err(failed(&id, &layout.apps))?;
+        fs::rename(&paths.app, &paths.kept).map_err(failed(&id, &paths.kept))?;
+    } else {
+        fs::remove_dir_all(&paths.app).map_err(failed(&id, &paths.app))?;
     }
+    sync_folder(&layout.apps).map_err(failed(&id, &layout.apps))?;
     mark_changed(layout).map_err(failed(&id, &layout.changed()))?;
     Ok(())
 }
@@ -337,11 +366,13 @@ pub fn list(layout: &Layout, trusted: &[VerifyingKey]) -> Vec<Listed> {
 /// - `apps/<id>/*.new` for the installed programs' version: the metadata
 ///   swap is finished; for another version, they are removed.
 /// - `.old-<id>`: the programs an install replaced or a remove moved aside;
-///   removed.
+///   removed. A file there (an app installed by hand) is put back as
+///   `<id>` when there is none and the app's `app.json` names it (a remove
+///   cut short), and otherwise removed (a takeover's).
 /// - `apps/<id>` with no `app.json` or `app.json.new` (a remove cut short,
-///   or a first install undone): its programs are removed, and the folder
-///   too if empty; otherwise it becomes `.kept-<id>`, or stays where it is
-///   if there is kept data already.
+///   or a first install undone): its program folder is removed (a program
+///   file never is), and the folder too if empty; otherwise it becomes
+///   `.kept-<id>`, or stays where it is if there is kept data already.
 ///
 /// `apps/.changed` is marked if anything was done.
 pub fn recover(layout: &Layout) -> Vec<String> {
@@ -385,7 +416,7 @@ fn recover_app(layout: &Layout, id: &Id, done: &mut Vec<String>) {
     };
 
     if paths.stage.exists() {
-        if paths.program.exists() || !paths.old.exists() {
+        if is_there(&paths.program) || !is_there(&paths.old) {
             // The next metadata first: without the staging it could be
             // taken for the installed version's.
             let result = remove_next(&paths).and_then(|()| fs::remove_dir_all(&paths.stage));
@@ -408,8 +439,17 @@ fn recover_app(layout: &Layout, id: &Id, done: &mut Vec<String>) {
         }
     }
 
-    if paths.old.exists() {
+    if is_folder(&paths.old) {
         report("removed old programs", fs::remove_dir_all(&paths.old));
+    } else if is_there(&paths.old) {
+        // A program file moved aside: by a remove cut short while the app's
+        // `app.json` still names it, put back; else (a takeover's) removed.
+        if !is_there(&paths.program) && names_program(&paths) {
+            let result = fs::rename(&paths.old, &paths.program).and_then(|()| sync_folder(&layout.programs));
+            report("put back the program of a remove cut short", result);
+        } else {
+            report("removed an old program", remove_old(&paths.old));
+        }
     }
 
     // An app folder without `app.json` (or the next one): a remove cut
@@ -417,7 +457,7 @@ fn recover_app(layout: &Layout, id: &Id, done: &mut Vec<String>) {
     // goes if empty, else its data is kept as a remove with `keep_data`
     // would, unless kept data is there already, when it is left in place.
     if paths.app.is_dir() && !paths.app_json().exists() && !paths.app_json_new().exists() {
-        if paths.program.exists() {
+        if is_folder(&paths.program) {
             let result = fs::rename(&paths.program, &paths.old)
                 .and_then(|()| sync_folder(&layout.programs))
                 .and_then(|()| fs::remove_dir_all(&paths.old));
@@ -436,6 +476,46 @@ fn recover_app(layout: &Layout, id: &Id, done: &mut Vec<String>) {
             Ok(false) => {}
             Err(e) => report("could not read the folder of an app not installed", Err(e)),
         }
+    }
+}
+
+/// Whether `path` is there, a link counting as itself.
+fn is_there(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok()
+}
+
+/// Whether `path` is a folder, not a link to one.
+fn is_folder(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir())
+}
+
+/// What `app.json` (or `app.json.new`) at `path` gives as `exec`.
+fn exec_in(path: &Path) -> Option<String> {
+    let app: Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    app.get("exec").and_then(Value::as_str).map(str::to_string)
+}
+
+/// Whether the app's `app.json` names `programs/<id>` itself as its
+/// program, as one installed by hand does.
+fn names_program(paths: &Paths) -> bool {
+    exec_in(&paths.app_json()).is_some_and(|exec| Path::new(&exec) == paths.program)
+}
+
+/// The app whose `app.json` names `program` as its program.
+fn program_of(layout: &Layout, program: &Path) -> Option<Id> {
+    fs::read_dir(&layout.apps).ok()?.flatten().find_map(|entry| {
+        let id = Id::parse(entry.file_name().to_str()?).ok()?;
+        let exec = exec_in(&layout.apps.join(id.as_str()).join(APP_JSON))?;
+        (Path::new(&exec) == program).then_some(id)
+    })
+}
+
+/// Removes `.old-<id>`: a program folder, or a program file taken over.
+fn remove_old(old: &Path) -> io::Result<()> {
+    if is_folder(old) {
+        fs::remove_dir_all(old)
+    } else {
+        remove_file(old)
     }
 }
 
@@ -1013,6 +1093,165 @@ mod tests {
         recovered_away(&layout);
         assert!(!layout.programs.join(".old-hello").exists());
         assert!(!layout.apps.join("hello").exists());
+    }
+
+    /// An app put on by `install-app.sh`: its program a file at
+    /// `programs/<program>`, and `apps/<id>/app.json` naming it by its
+    /// absolute path.
+    fn hand_install(layout: &Layout, id: &str, program: &str) {
+        std::fs::write(layout.programs.join(program), format!("hand-{program}")).unwrap();
+        std::fs::create_dir(layout.apps.join(id)).unwrap();
+        let exec = layout.programs.join(program);
+        let app = json!({ "name": id, "exec": exec.to_str().unwrap() });
+        std::fs::write(layout.apps.join(id).join(APP_JSON), app.to_string()).unwrap();
+    }
+
+    /// The layout's tree once the lock file is there.
+    fn tree_with_lock(layout: &Layout) -> BTreeMap<PathBuf, Vec<u8>> {
+        drop(lock(layout).unwrap());
+        tree(layout)
+    }
+
+    #[test]
+    fn a_package_takes_over_the_hand_installed_app_of_its_id() {
+        let (_dir, layout) = temp_layout();
+        hand_install(&layout, "hello", "hello");
+        std::fs::write(layout.apps.join("hello/settings.json"), "mine").unwrap();
+        let installed = install_ok(&layout, &hello("1.0", None));
+        assert_eq!(installed.previous, None);
+        assert_eq!(installed_hello(&layout), ("program-1.0".into(), "1.0".into()));
+        assert_eq!(std::fs::read(layout.apps.join("hello/settings.json")).unwrap(), b"mine");
+        assert_clean(&layout);
+        let listed = list(&layout, &[]);
+        assert_eq!(listed.len(), 1);
+        assert_eq!((listed[0].version.as_deref(), listed[0].problem.as_deref()), (Some("1.0"), None));
+
+        // And the next update is an ordinary one.
+        let installed = install_ok(&layout, &hello("2.0", None));
+        assert_eq!(installed.previous.as_deref(), Some("1.0"));
+        assert_eq!(installed_hello(&layout), ("program-2.0".into(), "2.0".into()));
+        assert_clean(&layout);
+    }
+
+    #[test]
+    fn a_package_whose_id_is_another_apps_program_is_refused() {
+        let (_dir, layout) = temp_layout();
+        hand_install(&layout, "qsys", "hello");
+        let before = tree_with_lock(&layout);
+        let error = install(&layout, &hello("1.0", None)[..], &[], false).unwrap_err();
+        assert!(error.0.contains("qsys"), "{error}");
+        assert_eq!(tree(&layout), before);
+
+        // A program file no app names is refused as well.
+        std::fs::remove_dir_all(layout.apps.join("qsys")).unwrap();
+        let before = tree(&layout);
+        assert!(install(&layout, &hello("1.0", None)[..], &[], false).is_err());
+        assert_eq!(tree(&layout), before);
+    }
+
+    #[test]
+    fn removing_an_id_that_is_only_another_apps_program_is_refused() {
+        let (_dir, layout) = temp_layout();
+        hand_install(&layout, "qsys", "surface");
+        let before = tree_with_lock(&layout);
+        assert_eq!(remove(&layout, "surface", false).unwrap_err().0, "surface is not installed");
+        assert_eq!(tree(&layout), before);
+    }
+
+    #[test]
+    fn removing_a_hand_installed_app_takes_its_program_file() {
+        let (_dir, layout) = temp_layout();
+        hand_install(&layout, "hello", "hello");
+        remove(&layout, "hello", false).unwrap();
+        assert!(!layout.apps.join("hello").exists());
+        assert!(!layout.programs.join("hello").exists());
+        assert_clean(&layout);
+
+        // One whose program has another name leaves that alone.
+        hand_install(&layout, "qsys", "surface");
+        hand_install(&layout, "hello", "qsys");
+        remove(&layout, "qsys", false).unwrap();
+        assert!(!layout.apps.join("qsys").exists());
+        assert_eq!(std::fs::read(layout.programs.join("qsys")).unwrap(), b"hand-qsys");
+        assert_eq!(std::fs::read(layout.programs.join("surface")).unwrap(), b"hand-surface");
+    }
+
+    #[test]
+    fn recovery_leaves_a_hand_installed_program_alone() {
+        let (_dir, layout) = temp_layout();
+        hand_install(&layout, "hello", "hello");
+        assert!(recover(&layout).is_empty());
+
+        // Its folder without app.json: the folder is seen to, the program
+        // file is not moved.
+        std::fs::remove_file(layout.apps.join("hello").join(APP_JSON)).unwrap();
+        std::fs::write(layout.apps.join("hello/data"), "mine").unwrap();
+        recovered_away(&layout);
+        assert_eq!(std::fs::read(layout.programs.join("hello")).unwrap(), b"hand-hello");
+        assert!(!layout.programs.join(".old-hello").exists());
+    }
+
+    #[test]
+    fn recovery_finishes_or_undoes_a_cut_takeover_or_remove_of_a_hand_installed_app() {
+        // A takeover cut inside step 5: the program file aside, the new
+        // programs staged.
+        let (_dir, layout) = temp_layout();
+        hand_install(&layout, "hello", "hello");
+        let stage = layout.programs.join(".stage-hello");
+        read::unpack(&hello("1.0", None)[..], &stage, &[], false).unwrap();
+        std::fs::rename(stage.join(APP_JSON), layout.apps.join("hello/app.json.new")).unwrap();
+        std::fs::write(layout.apps.join("hello/icon.png.new"), b"").unwrap();
+        std::fs::rename(layout.programs.join("hello"), layout.programs.join(".old-hello")).unwrap();
+        assert_eq!(recovered(&layout), ("program-1.0".into(), "1.0".into()));
+
+        // A takeover cut before step 5: the hand-installed app stays.
+        let (_dir, layout) = temp_layout();
+        hand_install(&layout, "hello", "hello");
+        let stage = layout.programs.join(".stage-hello");
+        read::unpack(&hello("1.0", None)[..], &stage, &[], false).unwrap();
+        std::fs::rename(stage.join(APP_JSON), layout.apps.join("hello/app.json.new")).unwrap();
+        let old = age_changed(&layout);
+        assert!(!recover(&layout).is_empty());
+        assert!(changed_since(&layout, old));
+        assert_clean(&layout);
+        assert!(recover(&layout).is_empty());
+        assert_eq!(std::fs::read(layout.programs.join("hello")).unwrap(), b"hand-hello");
+        assert!(list(&layout, &[])[0].problem.is_none());
+
+        // A remove cut after the program file was moved aside: put back.
+        let (_dir, layout) = temp_layout();
+        hand_install(&layout, "hello", "hello");
+        std::fs::rename(layout.programs.join("hello"), layout.programs.join(".old-hello")).unwrap();
+        let old = age_changed(&layout);
+        assert!(!recover(&layout).is_empty());
+        assert!(changed_since(&layout, old));
+        assert_clean(&layout);
+        assert!(recover(&layout).is_empty());
+        assert_eq!(std::fs::read(layout.programs.join("hello")).unwrap(), b"hand-hello");
+
+        // A remove cut after app.json went too: finished.
+        let (_dir, layout) = temp_layout();
+        hand_install(&layout, "hello", "hello");
+        std::fs::rename(layout.programs.join("hello"), layout.programs.join(".old-hello")).unwrap();
+        std::fs::remove_file(layout.apps.join("hello").join(APP_JSON)).unwrap();
+        recovered_away(&layout);
+        assert!(!layout.programs.join("hello").exists());
+        assert!(!layout.apps.join("hello").exists());
+    }
+
+    #[test]
+    fn removing_only_kept_data_discards_it_unless_asked_to_keep_it() {
+        let (_dir, layout) = temp_layout();
+        install_ok(&layout, &hello("1.0", None));
+        std::fs::write(layout.apps.join("hello/data"), "kept").unwrap();
+        remove(&layout, "hello", true).unwrap();
+        assert_eq!(remove(&layout, "hello", true).unwrap_err().0, "hello is not installed");
+        assert!(layout.apps.join(".kept-hello").exists());
+        let old = age_changed(&layout);
+        remove(&layout, "hello", false).unwrap();
+        assert!(!layout.apps.join(".kept-hello").exists());
+        assert!(changed_since(&layout, old));
+        assert_eq!(remove(&layout, "hello", false).unwrap_err().0, "hello is not installed");
     }
 
     #[test]
