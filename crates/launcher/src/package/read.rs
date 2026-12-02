@@ -7,7 +7,7 @@
 //! removed again.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{File, OpenOptions};
+use std::fs::OpenOptions;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -215,9 +215,7 @@ fn unpack_into(source: impl Read, into: &Path, trusted: &[VerifyingKey], policy:
 
     for path in written.keys() {
         let mode = modes.get(path).copied().unwrap_or(PLAIN);
-        let file = File::open(into.join(path))?;
-        set_mode(&file, mode)?;
-        file.sync_all().map_err(|e| failed(&app, path, e))?;
+        set_mode(&into.join(path), mode).map_err(|e| failed(&app, path, e))?;
     }
     for folder in folders.iter().rev() {
         sync_folder(folder).map_err(|e| failed(&app, &folder.display().to_string(), e))?;
@@ -326,20 +324,25 @@ impl<R: Read> Read for Counted<'_, R> {
     }
 }
 
+/// Gives a written file its mode, synced.
 #[cfg(unix)]
-fn set_mode(file: &File, mode: u32) -> io::Result<()> {
+fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
-    file.set_permissions(std::fs::Permissions::from_mode(mode))
+    let file = std::fs::File::open(path)?;
+    file.set_permissions(std::fs::Permissions::from_mode(mode))?;
+    file.sync_all()
 }
 
+/// Nothing to do: there are no modes, and [`write_file`] synced the
+/// contents. (Windows refuses to sync a file opened only for reading.)
 #[cfg(not(unix))]
-fn set_mode(_file: &File, _mode: u32) -> io::Result<()> {
+fn set_mode(_path: &Path, _mode: u32) -> io::Result<()> {
     Ok(())
 }
 
 #[cfg(unix)]
 pub(super) fn sync_folder(folder: &Path) -> io::Result<()> {
-    File::open(folder)?.sync_all()
+    std::fs::File::open(folder)?.sync_all()
 }
 
 #[cfg(not(unix))]
