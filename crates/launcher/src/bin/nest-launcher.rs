@@ -155,8 +155,7 @@ mod unit {
         let now = changed_at(layout);
         if now != *seen {
             *seen = now;
-            launcher.home.reload(load(layout));
-            launcher.redraw();
+            launcher.reload(load(layout));
         }
     }
 
@@ -191,7 +190,7 @@ mod unit {
         let mut rechecked = Instant::now();
         while !stop.load(Ordering::SeqCst) {
             if let Some(Action::Launch(i)) = pending.take().or_else(|| launcher.take_action()) {
-                let app = launcher.home.catalog.apps[i].clone();
+                let Some(app) = launcher.home.catalog.apps.get(i).cloned() else { continue };
                 launcher.home.starting(i);
                 save(&mut launcher, &a.state);
                 println!("nest-launcher: starting {} ({})", app.name, app.exec.display());

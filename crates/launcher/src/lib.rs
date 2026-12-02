@@ -84,6 +84,14 @@ impl Launcher {
         self.action.take()
     }
 
+    /// The apps changed: the list is `catalog` now, drawn afresh. A launch
+    /// not yet taken is dropped, for it names a place in the old list.
+    pub fn reload(&mut self, catalog: catalog::Catalog) {
+        self.home.reload(catalog);
+        self.action = None;
+        self.redraw();
+    }
+
     pub fn take_sounds(&mut self) -> Vec<Sound> {
         self.home.take_sounds()
     }
@@ -115,5 +123,20 @@ impl Launcher {
         self.dirty = false;
         self.moving = self.renderer.frame(&self.home, &mut self.canvas, t);
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog::Catalog;
+    use crate::state::State;
+
+    #[test]
+    fn reloading_drops_a_launch_not_yet_taken() {
+        let mut launcher = Launcher::new(Home::new(Catalog::default(), State::default(), 0));
+        launcher.action = Some(Action::Launch(3));
+        launcher.reload(Catalog::default());
+        assert_eq!(launcher.take_action(), None);
     }
 }
