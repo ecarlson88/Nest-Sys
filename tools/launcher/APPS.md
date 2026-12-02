@@ -223,26 +223,33 @@ program and `SSH_OPTS` gives it options:
 export SSH_OPTS="-i $HOME/.ssh/unfr0zen -o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa"
 unit=192.0.2.10        # the unit's address
 
-nest-app keygen ~/hello.key                    # once; keep the file private
-nest-app pack path/to/hello --program target/armv7-unknown-linux-musleabihf/release/examples/hello --sign ~/hello.key
+nest-app pack path/to/hello --program target/armv7-unknown-linux-musleabihf/release/examples/hello
 nest-app install $unit hello-1.0.0.nestapp
 nest-app list $unit
 nest-app remove $unit hello                    # --keep-data keeps its settings
 ```
 
-`path/to/hello` holds `app.json`, and `icon.png` if there is one. Signing is
-optional. The file is checked here before connecting, and one login installs
-it: the list reads the change within about a second (not yet tried on a unit), and **the launcher is not
-restarted**.
+`path/to/hello` holds `app.json`, and `icon.png` if there is one. The file is
+checked here before connecting, and one login installs it.
 
+**Pack unsigned for now.** A signed package (`nest-app keygen KEYFILE` once,
+then `pack ... --sign KEYFILE`) installs only where its public key is
+trusted: built into the launcher (`TRUSTED` in
+`crates/launcher/src/package/keys.rs`, empty until Erik's key is added) or
+given to the unit's `nest-launcher install` with `--trust PUBKEYFILE`.
+`nest-app install` passes no `--trust`, so with `TRUSTED` empty a signed
+package is refused on the unit. Keep the key file private.
+
+By design, and not yet tried on a unit:
+
+- The list shows the app within about a second, and the launcher is not
+  restarted.
 - An app that is running is not stopped: it goes on as it was, and the next
   start is the new version. `install` says `(was 1.0.0)` when it replaces one.
 - Settings in the app's folder are kept by an install. `remove --keep-data`
   keeps them for the next install of the same id; without it they go.
 - After a failure or a power cut the unit has the old version or the new one,
   never half.
-- The built-in trusted signing keys are in
-  `crates/launcher/src/package/keys.rs`.
 
 ### The old way
 
@@ -274,9 +281,11 @@ on /etc/init.d/nest-launcher restart
   give it 20 s before deciding the unit is gone.
 - The log: `on tail -n 40 /tmp/nest-launcher.log` (the one before it, from
   the last launcher start, is `.log.old`).
-- To take an app installed this way off, use `nest-app remove` if it was
-  made from a package. Otherwise a hand-installed app is taken off by hand,
-  its folder and its program, and the launcher restarted.
+- An app put on this way is taken off by hand: `on rm -r
+  /media/data/apps/hello`, its program, and a launcher restart. **Write such
+  paths out in full: `rm -r` with a variable that is empty has the whole
+  volume, settings and Wi-Fi included.** (`nest-app remove` is for apps
+  installed from a package.)
 - To run one by hand over SSH, without the launcher in the way (not tried):
   `monit unmonitor nest-launcher`, `/etc/init.d/nest-launcher stop`, then
   `NEST_APP_DIR=/media/data/apps/hello /media/scratch/.nest-apps/hello`;
