@@ -80,8 +80,7 @@ manifest.sig    optional: Ed25519 signature of manifest.json's bytes, base64
 `app.json` gains:
 
 ```json
-{ "id": "hello", "name": "Hello", "version": "1.2.0",
-  "exec": "bin/hello", "args": [], "devices": ["diamond3"] }
+{ "id": "hello", "name": "Hello", "version": "1.2.0", "exec": "bin/hello", "args": [], "devices": ["diamond3"] }
 ```
 
 - `id`: as the folder name today (`a-z`, `0-9`, `-`; not starting with
@@ -152,9 +151,21 @@ A `catalog.json` at a URL (a release asset or a page of this repository),
 signed like a manifest (`catalog.sig`):
 
 ```json
-{ "format": 1, "apps": [ { "id": "hello", "name": "Hello", "version": "1.2.0",
-  "summary": "...", "url": "https://.../hello-1.2.0.nestapp",
-  "sha256": "...", "size": 123456, "devices": ["diamond3"] } ] }
+{
+  "format": 1,
+  "apps": [
+    {
+      "id": "hello",
+      "name": "Hello",
+      "version": "1.2.0",
+      "summary": "...",
+      "url": "https://.../hello-1.2.0.nestapp",
+      "sha256": "...",
+      "size": 123456,
+      "devices": ["diamond3"]
+    }
+  ]
+}
 ```
 
 The unit lists what is newer or not installed, downloads to scratch,

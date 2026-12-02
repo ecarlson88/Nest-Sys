@@ -54,10 +54,12 @@ tools/launcher/APPS.md               "Putting it on a unit" by nest-app
 ### Task 1: The format: ids, versions, app.json, keys, packing
 
 **Files:**
+
 - Modify: `crates/launcher/Cargo.toml`, `crates/launcher/src/lib.rs`
 - Create: `crates/launcher/src/package/mod.rs`, `crates/launcher/src/package/keys.rs`, `crates/launcher/src/package/pack.rs`
 
 **Interfaces:**
+
 - Produces (in `launcher::package`):
   - `pub const DEVICE: &str = "diamond3";`
   - `pub const MANIFEST: &str = "manifest.json"; pub const SIGNATURE: &str = "manifest.sig"; pub const APP_JSON: &str = "app.json"; pub const ICON: &str = "icon.png";`
@@ -118,9 +120,11 @@ git commit -m "launcher: add the app package format and packing"
 ### Task 2: Reading a package into a folder, checking everything
 
 **Files:**
+
 - Create: `crates/launcher/src/package/read.rs`
 
 **Interfaces:**
+
 - Consumes: Task 1's `AppMeta`, `Version`, `keys::signer`, the constants.
 - Produces: `pub struct Unpacked { pub meta: AppMeta, pub manifest: Vec<u8>, pub signer: Option<usize> }` and `pub fn unpack(source: impl Read, into: &Path, trusted: &[VerifyingKey], require_signature: bool) -> Result<Unpacked>`. `into` must not exist; it is created, files written (with their manifest mode), each `sync_all`ed, the folder synced. On any error `into` is removed and nothing else touched. `app.json`, `manifest.json` and `icon.png` are written into `into` too (the store moves `app.json` and `icon.png` out). An unsigned package with `require_signature` → `Error("unsigned: only signed packages install here")`; a signature that no trusted key matches → `Error("signed by a key this launcher does not trust")` whether or not required.
 
@@ -155,9 +159,11 @@ Checks, in one pass over the entries (order of entries free): only regular files
 ### Task 3: The store on the unit: install, remove, list, recover
 
 **Files:**
+
 - Create: `crates/launcher/src/package/store.rs`
 
 **Interfaces:**
+
 - Consumes: Task 2's `unpack`, `Unpacked`; Task 1's types.
 - Produces:
   - `pub struct Layout { pub apps: PathBuf, pub programs: PathBuf }`; `Layout::unit() -> Layout` (`/media/data/apps`, `/media/scratch/.nest-apps`); `Layout::changed(&self) -> PathBuf` (`apps/.changed`).
@@ -171,6 +177,7 @@ Checks, in one pass over the entries (order of entries free): only regular files
 Names on disk: staging `programs/.stage-<id>/`, previous `programs/.old-<id>/`, the installed package's `manifest.json` (and `manifest.sig` if any) kept in `programs/<id>/`; next metadata `apps/<id>/app.json.new`, `apps/<id>/icon.png.new`; data kept on remove `apps/.kept-<id>/`.
 
 Install, in order (holding the lock; `recover` first):
+
 1. `unpack` into `.stage-<id>` (id read from the stream, so: unpack to `.stage-incoming`, then rename to `.stage-<id>` once the id is known; recover treats `.stage-incoming` as leftover).
 2. Refuse when `meta.devices` is `Some` and lacks `DEVICE`, or when another app's program folder would be this one (it cannot be: folders are by id) — only the device check.
 3. If `apps/<id>` is absent and `apps/.kept-<id>` exists, rename it to `apps/<id>`; else create `apps/<id>`.
@@ -180,12 +187,13 @@ Install, in order (holding the lock; `recover` first):
 7. `remove_dir_all(.old-<id>)`; write `apps/.changed` (its content: a counter or the time; what matters is its mtime changes: write then `set_modified` to now).
 
 `recover`, for every id found among the names above:
+
 - `.stage-incoming`, or `.stage-<id>` while `<id>` exists → remove it and any `apps/<id>/*.new`.
 - `.stage-<id>` with no `<id>` and `.old-<id>` present → step 5 was interrupted after its first rename: `rename(.stage-<id>, <id>)`.
 - `apps/<id>/app.json.new` whose version equals `programs/<id>/manifest.json`'s → finish step 6; otherwise remove the `*.new` files.
 - `.old-<id>` with `<id>` present → remove `.old-<id>`.
 - `.old-<id>` alone (a remove cut short) → remove it.
-Then write `.changed` if it did anything.
+  Then write `.changed` if it did anything.
 
 Remove: lock; `recover`; remove `apps/<id>/app.json` (the app leaves the list), sync; `remove_dir_all(programs/<id>)`; then `remove_dir_all(apps/<id>)`, or with `keep_data` rename it to `apps/.kept-<id>` (replacing an older `.kept-<id>`); write `.changed`. Every path is built from a parsed `Id`, never from text as given.
 
@@ -222,9 +230,11 @@ Remove: lock; `recover`; remove `apps/<id>/app.json` (the app leaves the list), 
 ### Task 4: The launcher shows packaged apps and notices changes
 
 **Files:**
+
 - Modify: `crates/launcher/src/catalog.rs` (`load`, `read_app`), `crates/launcher/src/home.rs`, `crates/launcher/src/bin/nest-launcher.rs` (`Args`, `run`), `crates/launcher/src/bin/launcher-sim.rs:119`
 
 **Interfaces:**
+
 - Consumes: Task 3's `Layout`, `recover`.
 - Produces:
   - `Catalog::load(apps: &Path, programs: &Path, check_exec: bool) -> Catalog`: a relative `exec` (as `AppMeta` allows it) resolves to `programs/<id>/<exec>`; an absolute one is used as now. A relative `exec` with `..` or not under `bin/` is skipped with why. Folders whose names start with `.` stay ignored (so `.kept-*` and `.changed` are).
@@ -257,9 +267,11 @@ Remove: lock; `recover`; remove `apps/<id>/app.json` (the app leaves the list), 
 ### Task 5: `nest-launcher install`, `remove` and `list`
 
 **Files:**
+
 - Modify: `crates/launcher/src/bin/nest-launcher.rs`
 
 **Interfaces:**
+
 - Consumes: Task 3's `install`, `remove`, `list`, `Layout`; Task 1's `keys::trusted`.
 - Produces, on any unix (dispatched before the Linux-only screen code, so tests run on macOS too):
 
@@ -286,11 +298,13 @@ errors: "nest-launcher: <message>" on stderr, exit 1; bad usage exit 2
 ### Task 6: `nest-app`, the host tool
 
 **Files:**
+
 - Modify: `crates/launcher/Cargo.toml` (`[[bin]] name = "nest-app"`)
 - Create: `crates/launcher/src/bin/nest-app.rs`, `crates/launcher/tests/nest_app.rs`
 - Modify: `crates/launcher/src/package/keys.rs` (Step 9)
 
 **Interfaces:**
+
 - Consumes: Task 1's `pack`, `keys::*`; Task 5's command lines and output.
 - Produces:
 
