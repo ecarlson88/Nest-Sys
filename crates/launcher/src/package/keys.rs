@@ -4,7 +4,7 @@
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
-use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 
 use super::{err, Error, Result};
 
@@ -54,7 +54,7 @@ pub fn signer(manifest: &[u8], signature_text: &str, trusted: &[VerifyingKey]) -
     let bad = || Error("bad signature".into());
     let bytes = STANDARD.decode(signature_text.trim()).map_err(|_| bad())?;
     let signature = Signature::from_slice(&bytes).map_err(|_| bad())?;
-    trusted.iter().position(|key| key.verify(manifest, &signature).is_ok()).ok_or_else(bad)
+    trusted.iter().position(|key| key.verify_strict(manifest, &signature).is_ok()).ok_or_else(bad)
 }
 
 /// [`TRUSTED`] as keys.
@@ -72,5 +72,18 @@ mod tests {
             assert!(verifying_key(text).is_ok(), "{text} is not a public key");
         }
         assert_eq!(trusted().len(), TRUSTED.len());
+    }
+
+    #[test]
+    fn a_signature_by_a_weak_key_is_refused() {
+        // The identity point as the key, and as R with s = 0: a signature
+        // that plain verification accepts for every message.
+        let mut identity = [0u8; 32];
+        identity[0] = 1;
+        let key = VerifyingKey::from_bytes(&identity).unwrap();
+        let mut signature = [0u8; 64];
+        signature[0] = 1;
+        let text = STANDARD.encode(signature);
+        assert!(signer(b"any manifest", &text, &[key]).is_err());
     }
 }

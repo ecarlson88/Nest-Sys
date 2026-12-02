@@ -627,6 +627,51 @@ mod tests {
     }
 
     #[test]
+    fn data_past_the_end_of_the_tar_counts_towards_the_limit() {
+        let mut tar = Vec::new();
+        flate2::read::GzDecoder::new(&by_hand(&[])[..]).read_to_end(&mut tar).unwrap();
+        let long = std::io::Cursor::new(tar).chain(std::io::repeat(0).take(MAX_TOTAL + 1));
+        let package = flate2::read::GzEncoder::new(long, Compression::fast());
+        let (_dir, into) = target();
+        let error = unpack(package, &into, &[], false).unwrap_err();
+        assert!(error.0.contains("too large"), "{error}");
+        assert!(!into.exists());
+    }
+
+    #[test]
+    fn more_than_the_most_entries_is_refused() {
+        // The manifest, app.json and bin/hello, and folders: a manifest
+        // listing a file for each would pass its own limit first.
+        let manifest = manifest(APP, &[(APP_JSON, APP.as_bytes(), 420), ("bin/hello", b"elf", 493)]);
+        let names: Vec<String> = (0..MAX_FILES - 2).map(|n| format!("bin/d{n}/")).collect();
+        let package = |folders: &[String]| {
+            let mut members =
+                vec![file(MANIFEST, &manifest), file(APP_JSON, APP.as_bytes()), file("bin/hello", b"elf")];
+            members.extend(folders.iter().map(|name| Member {
+                name,
+                kind: EntryType::Directory,
+                data: b"",
+                link: None,
+            }));
+            build(&members)
+        };
+        let error = refused(&package(&names));
+        assert!(error.0.contains("too many files"), "{error}");
+        let (_dir, into) = target();
+        unpack(&package(&names[1..])[..], &into, &[], false).unwrap();
+    }
+
+    #[test]
+    fn an_app_json_over_the_small_limit_is_refused() {
+        let pad = "x".repeat(MAX_SMALL as usize);
+        let big = format!(r#"{{"id":"hello","version":"1.0","exec":"bin/hello","pad":"{pad}"}}"#);
+        let manifest = manifest(&big, &[(APP_JSON, big.as_bytes(), 420), ("bin/hello", b"elf", 493)]);
+        let package = build(&[file(MANIFEST, &manifest), file(APP_JSON, big.as_bytes()), file("bin/hello", b"elf")]);
+        let error = refused(&package);
+        assert!(error.0.contains("app.json too large"), "{error}");
+    }
+
+    #[test]
     fn app_json_and_manifest_must_agree() {
         let newer = r#"{"id":"hello","version":"1.1","exec":"bin/hello"}"#;
         let manifest = manifest(APP, &[(APP_JSON, newer.as_bytes(), 420), ("bin/hello", b"elf", 493)]);

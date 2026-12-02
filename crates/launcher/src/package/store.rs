@@ -201,7 +201,7 @@ fn swap_in(layout: &Layout, id: &Id, incoming: &Path) -> Result<Option<String>> 
         }
         sync_folder(&layout.apps).map_err(failed(id, &layout.apps))?;
     }
-    let previous = version_in(&paths.app_json());
+    let previous = version_in(&paths.app_json()).map(|version| printable(&version));
 
     // 4: the next metadata beside the current.
     let staged_icon = paths.stage.join(ICON);
@@ -348,6 +348,7 @@ pub fn list(layout: &Layout, trusted: &[VerifyingKey]) -> Vec<Listed> {
                 (name, problem)
             }
         };
+        let (name, problem) = (printable(&name), problem.as_deref().map(printable));
         listed.push(Listed { id: id.to_string(), name, version, signed, problem });
     }
     listed.sort_by(|a, b| a.id.cmp(&b.id));
@@ -517,6 +518,12 @@ fn remove_old(old: &Path) -> io::Result<()> {
     } else {
         remove_file(old)
     }
+}
+
+/// `text` with every control character (tab, newline, escape, ...) shown
+/// as `?`, to print safely.
+fn printable(text: &str) -> String {
+    text.chars().map(|c| if c.is_control() { '?' } else { c }).collect()
 }
 
 /// Removes `apps/<id>/*.new`, synced.
@@ -1252,6 +1259,19 @@ mod tests {
         assert!(!layout.apps.join(".kept-hello").exists());
         assert!(changed_since(&layout, old));
         assert_eq!(remove(&layout, "hello", false).unwrap_err().0, "hello is not installed");
+    }
+
+    #[test]
+    fn listed_names_and_problems_have_no_control_characters() {
+        let (_dir, layout) = temp_layout();
+        std::fs::create_dir(layout.apps.join("evil")).unwrap();
+        let app = json!({ "name": "a\tb\nc\u{1b}[2J", "exec": "/no\nwhere\u{1b}" });
+        std::fs::write(layout.apps.join("evil").join(APP_JSON), app.to_string()).unwrap();
+        let listed = list(&layout, &[]);
+        for text in [&listed[0].name, listed[0].problem.as_ref().unwrap()] {
+            assert!(!text.chars().any(char::is_control), "{text:?}");
+        }
+        assert_eq!(listed[0].name, "a?b?c?[2J");
     }
 
     #[test]
