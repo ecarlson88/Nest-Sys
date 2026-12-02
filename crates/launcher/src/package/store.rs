@@ -191,10 +191,11 @@ fn swap_in(layout: &Layout, id: &Id, incoming: &Path) -> Result<Option<String>> 
     let staged_icon = paths.stage.join(ICON);
     let has_icon = staged_icon.exists();
     copy_synced(&paths.stage.join(APP_JSON), &paths.app_json_new()).map_err(failed(id, &paths.app_json_new()))?;
+    // An empty `icon.png.new` says the package has no icon.
     if has_icon {
         copy_synced(&staged_icon, &paths.icon_new()).map_err(failed(id, &paths.icon_new()))?;
     } else {
-        remove_file(&paths.icon_new()).map_err(failed(id, &paths.icon_new()))?;
+        write_synced(&paths.icon_new(), b"").map_err(failed(id, &paths.icon_new()))?;
     }
     sync_folder(&paths.app).map_err(failed(id, &paths.app))?;
     remove_file(&paths.stage.join(APP_JSON)).map_err(failed(id, &paths.stage))?;
@@ -208,7 +209,7 @@ fn swap_in(layout: &Layout, id: &Id, incoming: &Path) -> Result<Option<String>> 
     sync_folder(&layout.programs).map_err(failed(id, &layout.programs))?;
 
     // 6: the metadata swapped.
-    finish_metadata(&paths, true).map_err(failed(id, &paths.app))?;
+    finish_metadata(&paths).map_err(failed(id, &paths.app))?;
 
     // 7: the old programs gone.
     if paths.old.exists() {
@@ -218,17 +219,23 @@ fn swap_in(layout: &Layout, id: &Id, incoming: &Path) -> Result<Option<String>> 
     Ok(previous)
 }
 
-/// Step 6: `app.json.new` to `app.json` (if `app_json_new`, then the
-/// icon follows it: `icon.png.new` to `icon.png`, or no icon if the package
-/// has none), synced.
-fn finish_metadata(paths: &Paths, app_json_new: bool) -> io::Result<()> {
-    if app_json_new {
-        fs::rename(paths.app_json_new(), paths.app_json())?;
+/// Step 6: the icon first (`icon.png.new` to `icon.png`, or for an empty
+/// one, the package having no icon, `icon.png` removed and then the empty
+/// one), then `app.json.new` to `app.json` last, so that until the step is
+/// done `app.json.new` is there for [`recover`] to finish it.
+fn finish_metadata(paths: &Paths) -> io::Result<()> {
+    if let Ok(icon) = fs::metadata(paths.icon_new()) {
+        if icon.len() == 0 {
+            remove_file(&paths.icon())?;
+            sync_folder(&paths.app)?;
+            remove_file(&paths.icon_new())?;
+        } else {
+            fs::rename(paths.icon_new(), paths.icon())?;
+        }
+        sync_folder(&paths.app)?;
     }
-    if paths.icon_new().exists() {
-        fs::rename(paths.icon_new(), paths.icon())?;
-    } else if app_json_new {
-        remove_file(&paths.icon())?;
+    if paths.app_json_new().exists() {
+        fs::rename(paths.app_json_new(), paths.app_json())?;
     }
     sync_folder(&paths.app)
 }
@@ -331,6 +338,10 @@ pub fn list(layout: &Layout, trusted: &[VerifyingKey]) -> Vec<Listed> {
 ///   swap is finished; for another version, they are removed.
 /// - `.old-<id>`: the programs an install replaced or a remove moved aside;
 ///   removed.
+/// - `apps/<id>` with no `app.json` or `app.json.new` (a remove cut short,
+///   or a first install undone): its programs are removed, and the folder
+///   too if empty; otherwise it becomes `.kept-<id>`, or stays where it is
+///   if there is kept data already.
 ///
 /// `apps/.changed` is marked if anything was done.
 pub fn recover(layout: &Layout) -> Vec<String> {
@@ -375,7 +386,9 @@ fn recover_app(layout: &Layout, id: &Id, done: &mut Vec<String>) {
 
     if paths.stage.exists() {
         if paths.program.exists() || !paths.old.exists() {
-            let result = fs::remove_dir_all(&paths.stage).and_then(|()| remove_next(&paths));
+            // The next metadata first: without the staging it could be
+            // taken for the installed version's.
+            let result = remove_next(&paths).and_then(|()| fs::remove_dir_all(&paths.stage));
             report("removed an install that had not swapped", result);
         } else {
             let result = fs::rename(&paths.stage, &paths.program).and_then(|()| sync_folder(&layout.programs));
@@ -389,7 +402,7 @@ fn recover_app(layout: &Layout, id: &Id, done: &mut Vec<String>) {
         let next = version_in(&next).and_then(|text| Version::parse(&text).ok());
         let installed = fs::read(paths.program.join(MANIFEST)).ok().and_then(|manifest| version_of(&manifest));
         if next.is_some() && next == installed {
-            report("finished the metadata of an install cut short", finish_metadata(&paths, app_json_new));
+            report("finished the metadata of an install cut short", finish_metadata(&paths));
         } else {
             report("removed the metadata of an install that had not swapped", remove_next(&paths));
         }
@@ -398,12 +411,42 @@ fn recover_app(layout: &Layout, id: &Id, done: &mut Vec<String>) {
     if paths.old.exists() {
         report("removed old programs", fs::remove_dir_all(&paths.old));
     }
+
+    // An app folder without `app.json` (or the next one): a remove cut
+    // short, or a first install undone above. Its programs go; its folder
+    // goes if empty, else its data is kept as a remove with `keep_data`
+    // would, unless kept data is there already, when it is left in place.
+    if paths.app.is_dir() && !paths.app_json().exists() && !paths.app_json_new().exists() {
+        if paths.program.exists() {
+            let result = fs::rename(&paths.program, &paths.old)
+                .and_then(|()| sync_folder(&layout.programs))
+                .and_then(|()| fs::remove_dir_all(&paths.old));
+            report("removed the programs of a remove cut short", result);
+        }
+        let empty = fs::read_dir(&paths.app).map(|mut entries| entries.next().is_none());
+        match empty {
+            Ok(true) => {
+                let result = fs::remove_dir(&paths.app).and_then(|()| sync_folder(&layout.apps));
+                report("removed the empty folder of an app not installed", result);
+            }
+            Ok(false) if !paths.kept.exists() => {
+                let result = fs::rename(&paths.app, &paths.kept).and_then(|()| sync_folder(&layout.apps));
+                report(&format!("kept the data of an app not installed in {KEPT}{id}"), result);
+            }
+            Ok(false) => {}
+            Err(e) => report("could not read the folder of an app not installed", Err(e)),
+        }
+    }
 }
 
-/// Removes `apps/<id>/*.new`.
+/// Removes `apps/<id>/*.new`, synced.
 fn remove_next(paths: &Paths) -> io::Result<()> {
     remove_file(&paths.app_json_new())?;
-    remove_file(&paths.icon_new())
+    remove_file(&paths.icon_new())?;
+    if paths.app.is_dir() {
+        sync_folder(&paths.app)?;
+    }
+    Ok(())
 }
 
 fn log(lines: Vec<String>) {
@@ -822,6 +865,24 @@ mod tests {
         installed_hello(layout)
     }
 
+    /// `staged_over_v1` cut after step 5: 2.0's programs in, 1.0's aside.
+    fn swapped() -> (tempfile::TempDir, Layout) {
+        let (dir, layout) = staged_over_v1();
+        std::fs::rename(layout.programs.join("hello"), layout.programs.join(".old-hello")).unwrap();
+        std::fs::rename(layout.programs.join(".stage-hello"), layout.programs.join("hello")).unwrap();
+        (dir, layout)
+    }
+
+    /// Recovers a state where no app is left installed.
+    fn recovered_away(layout: &Layout) {
+        let old = age_changed(layout);
+        assert!(!recover(layout).is_empty());
+        assert!(changed_since(layout, old));
+        assert_clean(layout);
+        assert!(recover(layout).is_empty(), "a second recovery did more");
+        assert!(list(layout, &[]).is_empty());
+    }
+
     fn icon(layout: &Layout) -> Vec<u8> {
         std::fs::read(layout.apps.join("hello/icon.png")).unwrap()
     }
@@ -852,34 +913,36 @@ mod tests {
         assert_eq!(icon(&layout), b"icon-2");
 
         // Cut after step 5: the new program in, its app.json not.
-        let (_dir, layout) = staged_over_v1();
-        std::fs::rename(layout.programs.join("hello"), layout.programs.join(".old-hello")).unwrap();
-        std::fs::rename(layout.programs.join(".stage-hello"), layout.programs.join("hello")).unwrap();
+        let (_dir, layout) = swapped();
         assert_eq!(recovered(&layout), v2());
         assert_eq!(icon(&layout), b"icon-2");
 
-        // Cut inside step 6: app.json in, the icon not.
-        let (_dir, layout) = staged_over_v1();
-        std::fs::rename(layout.programs.join("hello"), layout.programs.join(".old-hello")).unwrap();
-        std::fs::rename(layout.programs.join(".stage-hello"), layout.programs.join("hello")).unwrap();
-        std::fs::rename(layout.apps.join("hello/app.json.new"), layout.apps.join("hello/app.json")).unwrap();
+        // Cut inside step 6: the icon in, app.json not.
+        let (_dir, layout) = swapped();
+        std::fs::rename(layout.apps.join("hello/icon.png.new"), layout.apps.join("hello/icon.png")).unwrap();
         assert_eq!(recovered(&layout), v2());
         assert_eq!(icon(&layout), b"icon-2");
 
-        // Cut inside step 6 of a package without an icon.
-        let (_dir, layout) = staged_over_v1();
-        std::fs::remove_file(layout.apps.join("hello/icon.png.new")).unwrap();
-        std::fs::rename(layout.programs.join("hello"), layout.programs.join(".old-hello")).unwrap();
-        std::fs::rename(layout.programs.join(".stage-hello"), layout.programs.join("hello")).unwrap();
-        assert_eq!(recovered(&layout), v2());
-        assert!(!layout.apps.join("hello/icon.png").exists());
+        // Cut inside step 6 of a package without an icon (an empty
+        // icon.png.new says so): before the old icon went, after it went,
+        // and after the empty one went too.
+        for cut in 0..3 {
+            let (_dir, layout) = swapped();
+            std::fs::write(layout.apps.join("hello/icon.png.new"), b"").unwrap();
+            if cut >= 1 {
+                std::fs::remove_file(layout.apps.join("hello/icon.png")).unwrap();
+            }
+            if cut >= 2 {
+                std::fs::remove_file(layout.apps.join("hello/icon.png.new")).unwrap();
+            }
+            assert_eq!(recovered(&layout), v2(), "cut {cut}");
+            assert!(!layout.apps.join("hello/icon.png").exists(), "cut {cut}");
+        }
 
         // Cut in step 7: only the old program left to remove.
-        let (_dir, layout) = staged_over_v1();
-        std::fs::rename(layout.programs.join("hello"), layout.programs.join(".old-hello")).unwrap();
-        std::fs::rename(layout.programs.join(".stage-hello"), layout.programs.join("hello")).unwrap();
-        std::fs::rename(layout.apps.join("hello/app.json.new"), layout.apps.join("hello/app.json")).unwrap();
+        let (_dir, layout) = swapped();
         std::fs::rename(layout.apps.join("hello/icon.png.new"), layout.apps.join("hello/icon.png")).unwrap();
+        std::fs::rename(layout.apps.join("hello/app.json.new"), layout.apps.join("hello/app.json")).unwrap();
         assert_eq!(recovered(&layout), v2());
 
         // Next metadata for a version that is not the installed program's.
@@ -888,28 +951,68 @@ mod tests {
         assert_eq!(recovered(&layout), v1());
         assert_eq!(icon(&layout), b"icon-1");
 
+        // An undo cut short: the next metadata gone, the staging not.
+        let (_dir, layout) = staged_over_v1();
+        std::fs::remove_file(layout.apps.join("hello/app.json.new")).unwrap();
+        std::fs::remove_file(layout.apps.join("hello/icon.png.new")).unwrap();
+        assert_eq!(recovered(&layout), v1());
+        assert_eq!(icon(&layout), b"icon-1");
+
         // A first install cut before step 5: nothing of it stays.
         let (_dir, layout) = staged_over_v1();
         std::fs::remove_dir_all(layout.programs.join("hello")).unwrap();
         std::fs::remove_file(layout.apps.join("hello/app.json")).unwrap();
         std::fs::remove_file(layout.apps.join("hello/icon.png")).unwrap();
-        let old = age_changed(&layout);
-        assert!(!recover(&layout).is_empty());
-        assert!(changed_since(&layout, old));
-        assert_clean(&layout);
+        recovered_away(&layout);
+        assert!(!layout.apps.join("hello").exists());
+        assert!(!layout.apps.join(".kept-hello").exists());
+
+        // A first install cut after step 3: its folder, empty.
+        let (_dir, layout) = temp_layout();
+        std::fs::create_dir(layout.apps.join("hello")).unwrap();
+        recovered_away(&layout);
+        assert!(!layout.apps.join("hello").exists());
+
+        // A first install cut after step 3 had taken back kept data: kept again.
+        let (_dir, layout) = temp_layout();
+        std::fs::create_dir(layout.apps.join("hello")).unwrap();
+        std::fs::write(layout.apps.join("hello/data"), "kept").unwrap();
+        std::fs::create_dir(layout.programs.join(".stage-hello")).unwrap();
+        recovered_away(&layout);
+        assert!(!layout.apps.join("hello").exists());
+        assert_eq!(std::fs::read(layout.apps.join(".kept-hello/data")).unwrap(), b"kept");
+
+        // A remove cut after app.json went: the programs go, the data is kept.
+        let (_dir, layout) = temp_layout();
+        install_ok(&layout, &hello("1.0", Some(b"icon")));
+        std::fs::write(layout.apps.join("hello/data"), "mine").unwrap();
+        std::fs::remove_file(layout.apps.join("hello/app.json")).unwrap();
+        recovered_away(&layout);
         assert!(!layout.programs.join("hello").exists());
+        assert!(!layout.apps.join("hello").exists());
+        assert_eq!(std::fs::read(layout.apps.join(".kept-hello/data")).unwrap(), b"mine");
         assert!(list(&layout, &[]).is_empty());
 
-        // A remove cut short: its old program folder alone.
+        // The same with kept data there already: both are left as they are.
+        let (_dir, layout) = temp_layout();
+        install_ok(&layout, &hello("1.0", None));
+        std::fs::write(layout.apps.join("hello/data"), "newer").unwrap();
+        std::fs::create_dir(layout.apps.join(".kept-hello")).unwrap();
+        std::fs::write(layout.apps.join(".kept-hello/data"), "older").unwrap();
+        std::fs::remove_file(layout.apps.join("hello/app.json")).unwrap();
+        recovered_away(&layout);
+        assert!(!layout.programs.join("hello").exists());
+        assert_eq!(std::fs::read(layout.apps.join("hello/data")).unwrap(), b"newer");
+        assert_eq!(std::fs::read(layout.apps.join(".kept-hello/data")).unwrap(), b"older");
+
+        // A remove cut after its programs were moved aside.
         let (_dir, layout) = temp_layout();
         install_ok(&layout, &hello("1.0", None));
         std::fs::remove_file(layout.apps.join("hello/app.json")).unwrap();
         std::fs::rename(layout.programs.join("hello"), layout.programs.join(".old-hello")).unwrap();
-        let old = age_changed(&layout);
-        assert!(!recover(&layout).is_empty());
-        assert!(changed_since(&layout, old));
-        assert_clean(&layout);
+        recovered_away(&layout);
         assert!(!layout.programs.join(".old-hello").exists());
+        assert!(!layout.apps.join("hello").exists());
     }
 
     #[test]
