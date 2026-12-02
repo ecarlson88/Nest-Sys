@@ -30,6 +30,18 @@ pub struct Unpacked {
     pub signer: Option<usize>,
 }
 
+/// What a package's signature must be.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Signatures {
+    /// Signed by one of the trusted keys.
+    Require,
+    /// Unsigned, or signed by one of the trusted keys.
+    IfPresent,
+    /// Unsigned, or signed in a readable way by any key: the signature is
+    /// not matched against keys. Every other check still runs.
+    Ignore,
+}
+
 /// The deepest a member's path goes, in components.
 const MAX_DEPTH: usize = 8;
 /// The longest GNU long name, in bytes.
@@ -53,15 +65,21 @@ thread_local! {
 /// everything is synced. On an error `into` is removed; a full volume is
 /// said as such, naming the app once its manifest has been read.
 pub fn unpack(source: impl Read, into: &Path, trusted: &[VerifyingKey], require_signature: bool) -> Result<Unpacked> {
+    let policy = if require_signature { Signatures::Require } else { Signatures::IfPresent };
+    unpack_with(source, into, trusted, policy)
+}
+
+/// [`unpack`] with the signature policy spelled out.
+pub fn unpack_with(source: impl Read, into: &Path, trusted: &[VerifyingKey], policy: Signatures) -> Result<Unpacked> {
     std::fs::create_dir(into).map_err(|e| Error(format!("{}: {e}", into.display())))?;
-    let result = unpack_into(source, into, trusted, require_signature);
+    let result = unpack_into(source, into, trusted, policy);
     if result.is_err() {
         let _ = std::fs::remove_dir_all(into);
     }
     result
 }
 
-fn unpack_into(source: impl Read, into: &Path, trusted: &[VerifyingKey], require_signature: bool) -> Result<Unpacked> {
+fn unpack_into(source: impl Read, into: &Path, trusted: &[VerifyingKey], policy: Signatures) -> Result<Unpacked> {
     let mut total = 0u64;
     let mut written: BTreeMap<String, String> = BTreeMap::new();
     let mut folders: BTreeSet<PathBuf> = BTreeSet::new();
@@ -166,14 +184,19 @@ fn unpack_into(source: impl Read, into: &Path, trusted: &[VerifyingKey], require
 
     let Some(manifest) = manifest else { return err(format!("no {MANIFEST}")) };
     let Some(app_json) = app_json else { return err(format!("no {APP_JSON}")) };
-    let signer = match (signature, require_signature) {
-        (Some(signature), _) => {
+    let signer = match (signature, policy) {
+        (Some(signature), policy) => {
             let untrusted = || Error("signed by a key this launcher does not trust".into());
             let text = std::str::from_utf8(&signature).map_err(|_| untrusted())?;
-            Some(keys::signer(&manifest, text, trusted).map_err(|_| untrusted())?)
+            if policy == Signatures::Ignore {
+                keys::signature_bytes(text).map_err(|_| Error(format!("{SIGNATURE}: not a signature")))?;
+                None
+            } else {
+                Some(keys::signer(&manifest, text, trusted).map_err(|_| untrusted())?)
+            }
         }
-        (None, true) => return err("unsigned: only signed packages install here"),
-        (None, false) => None,
+        (None, Signatures::Require) => return err("unsigned: only signed packages install here"),
+        (None, _) => None,
     };
 
     let value: Value = serde_json::from_slice(&manifest).map_err(|e| Error(format!("{MANIFEST}: {e}")))?;

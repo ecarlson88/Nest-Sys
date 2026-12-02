@@ -15,7 +15,7 @@
 //!
 //! `install`, `remove` and `list` run `nest-launcher` on the unit over
 //! `ssh` as root: the program named by `NEST_SSH` (default `ssh`), given
-//! the words of `SSH_OPTS` before `root@UNIT`. Its output and exit status
+//! the words of `SSH_OPTS` (split on white space, with no quoting) before `root@UNIT`. Its output and exit status
 //! are passed on. `install` reads the file here first, so a file that is not
 //! a package costs no login.
 
@@ -25,7 +25,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
 use launcher::package::pack::{pack, Input};
-use launcher::package::{keys, read, Id};
+use launcher::package::read::{self, Signatures};
+use launcher::package::{keys, Id};
 
 /// The launcher on the unit.
 const REMOTE: &str = "/media/scratch/.nest-apps/nest-launcher";
@@ -111,11 +112,17 @@ fn keygen_command(args: Vec<String>) -> Result<(), String> {
         let _ = mode;
         options.open(path).map_err(|e| format!("{path}: {e}"))
     };
-    use base64::Engine;
-    let private = base64::engine::general_purpose::STANDARD.encode(seed);
+    let private = keys::signing_key_text(&seed);
     let public = keys::public_key_text(&key);
-    writeln!(create(&file, 0o600)?, "{private}").map_err(|e| format!("{file}: {e}"))?;
-    writeln!(create(&public_file, 0o644)?, "{public}").map_err(|e| format!("{public_file}: {e}"))?;
+    let result = writeln!(create(&file, 0o600)?, "{private}")
+        .map_err(|e| format!("{file}: {e}"))
+        .and_then(|()| writeln!(create(&public_file, 0o644)?, "{public}").map_err(|e| format!("{public_file}: {e}")));
+    if let Err(e) = result {
+        // Neither file is left half made.
+        let _ = std::fs::remove_file(&file);
+        let _ = std::fs::remove_file(&public_file);
+        return Err(e);
+    }
     println!("{public}");
     Ok(())
 }
@@ -124,7 +131,7 @@ fn keygen_command(args: Vec<String>) -> Result<(), String> {
 /// status on.
 fn ssh(unit: &str, remote: &[&str], stdin: Option<File>) -> Result<ExitCode, String> {
     let program = std::env::var_os("NEST_SSH").unwrap_or_else(|| "ssh".into());
-    let opts = std::env::var("SSH_OPTS").unwrap_or_default();
+    let opts = std::env::var_os("SSH_OPTS").unwrap_or_default().to_string_lossy().into_owned();
     let mut command = Command::new(&program);
     command.args(ssh_command(unit, &opts, remote));
     if let Some(file) = stdin {
@@ -138,19 +145,14 @@ fn ssh(unit: &str, remote: &[&str], stdin: Option<File>) -> Result<ExitCode, Str
 }
 
 /// Whether the file reads as a package: unpacked into a folder that is
-/// removed again. The keys that signed it are the unit's to judge.
+/// removed again, every check but the signature's key, which is the unit's
+/// to judge.
 fn check_package(file: &Path) -> Result<(), String> {
     let source = File::open(file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let folder = std::env::temp_dir().join(format!("nest-app-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&folder);
-    let result = read::unpack(source, &folder, &[], false);
-    let _ = std::fs::remove_dir_all(&folder);
-    match result {
-        Ok(_) => Ok(()),
-        // The signature's key is not known here; the rest was checked first.
-        Err(e) if e.0.contains("does not trust") => Ok(()),
-        Err(e) => Err(format!("{}: not an app package: {e}", file.display())),
-    }
+    let scratch = tempfile::tempdir().map_err(|e| format!("no temporary folder: {e}"))?;
+    read::unpack_with(source, &scratch.path().join("package"), &[], Signatures::Ignore)
+        .map(|_| ())
+        .map_err(|e| format!("{}: not an app package: {e}", file.display()))
 }
 
 fn run(args: Vec<String>) -> Result<ExitCode, String> {

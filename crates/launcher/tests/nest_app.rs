@@ -170,3 +170,33 @@ fn ssh_status_passes_through() {
     assert_eq!(o.status.code(), Some(1));
     assert!(err(&o).contains("nest-launcher: "), "{}", err(&o));
 }
+
+#[test]
+fn a_signed_package_with_a_changed_member_is_refused_before_connecting() {
+    use std::io::{Read, Write};
+    let t = Setup::new();
+    let key = t.path("key");
+    assert_eq!(t.app(&["keygen", s(&key)]).status.code(), Some(0));
+    let folder = t.folder("1.0.0");
+    let program = folder.join("build/hello");
+    let file = t.path("hello.nestapp");
+    let o = t.app(&["pack", s(&folder), "--program", s(&program), "--sign", s(&key), "-o", s(&file)]);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+
+    let mut tar = Vec::new();
+    flate2::read::GzDecoder::new(&std::fs::read(&file).unwrap()[..]).read_to_end(&mut tar).unwrap();
+    let at = tar.windows(7).position(|w| w == b"program").unwrap();
+    tar[at] = b'P';
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    gz.write_all(&tar).unwrap();
+    std::fs::write(&file, gz.finish().unwrap()).unwrap();
+
+    let o = Command::new(env!("CARGO_BIN_EXE_nest-app"))
+        .args(["install", "192.0.2.10", s(&file)])
+        .env("NEST_SSH", t.path("no-such-ssh"))
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(1));
+    assert!(err(&o).contains("not an app package"), "{}", err(&o));
+    assert!(!err(&o).contains("no-such-ssh"), "{}", err(&o));
+}

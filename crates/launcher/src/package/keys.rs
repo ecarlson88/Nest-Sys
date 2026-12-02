@@ -20,6 +20,11 @@ pub fn signing_key(text: &str) -> Result<SigningKey> {
     }
 }
 
+/// A private key as the text of its key file: its 32-byte seed in base64.
+pub fn signing_key_text(seed: &[u8; 32]) -> String {
+    STANDARD.encode(seed)
+}
+
 /// A public key, as its 32 bytes in base64.
 pub fn verifying_key(text: &str) -> Result<VerifyingKey> {
     let bytes = match STANDARD.decode(text.trim()).ok().and_then(|bytes| <[u8; 32]>::try_from(bytes).ok()) {
@@ -36,6 +41,12 @@ pub fn public_key_text(key: &SigningKey) -> String {
 /// The signature of a manifest, as its 64 bytes in base64.
 pub fn sign(key: &SigningKey, manifest: &[u8]) -> String {
     STANDARD.encode(key.sign(manifest).to_bytes())
+}
+
+/// A signature's 64 bytes, from its base64 text.
+pub fn signature_bytes(text: &str) -> Result<[u8; 64]> {
+    let bytes = STANDARD.decode(text.trim()).ok().and_then(|bytes| <[u8; 64]>::try_from(bytes).ok());
+    bytes.ok_or_else(|| Error("not a base64 Ed25519 signature".into()))
 }
 
 /// Which of the trusted keys signed the manifest: its index in `trusted`.
