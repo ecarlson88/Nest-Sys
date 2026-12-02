@@ -5,10 +5,12 @@
 //! manifest's Ed25519 signature, if signed), `app.json` (what the app is),
 //! `icon.png` (optional), and the app's programs and data under `bin/`.
 //!
-//! [`pack`] builds one; [`keys`] holds the signing and the trusted keys.
+//! [`pack`] builds one, [`read`] checks one into a folder; [`keys`] holds
+//! the signing and the trusted keys.
 
 pub mod keys;
 pub mod pack;
+pub mod read;
 
 use std::fmt;
 
