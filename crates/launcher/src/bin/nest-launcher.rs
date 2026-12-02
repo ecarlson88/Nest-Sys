@@ -20,10 +20,147 @@
 //! It runs until SIGTERM or SIGINT, stopping a running app first, then
 //! puts back what the display showed.
 //!
+//! On any unix it also installs and removes apps from the shell:
+//!
+//!     nest-launcher install FILE|- [--require-signature] [--trust PUBKEYFILE]
+//!         [--apps DIR] [--programs DIR]
+//!     nest-launcher remove ID [--keep-data] [--apps DIR] [--programs DIR]
+//!     nest-launcher list [--trust PUBKEYFILE] [--apps DIR] [--programs DIR]
+//!
+//! `--trust` (repeatable) adds the public key in the file to the built-in
+//! trusted keys for that call only.
+//!
 //! Not yet here (tools/launcher/PLAN.md, phase 4): keeping the unit awake,
 //! and keeping nlclient from starting; both are settled on hardware first.
 
 use std::process::ExitCode;
+
+#[cfg(unix)]
+mod shell {
+    use std::process::ExitCode;
+
+    use launcher::package::keys;
+    use launcher::package::store::{self, Layout};
+
+    /// What the subcommands' options say.
+    struct Options {
+        layout: Layout,
+        positional: Vec<String>,
+        require_signature: bool,
+        keep_data: bool,
+        trust: Vec<String>,
+    }
+
+    fn options(args: impl Iterator<Item = String>, allowed: &[&str]) -> Result<Options, String> {
+        let mut o = Options {
+            layout: Layout::unit(),
+            positional: Vec::new(),
+            require_signature: false,
+            keep_data: false,
+            trust: Vec::new(),
+        };
+        let mut it = args;
+        while let Some(arg) = it.next() {
+            if arg != "-" && arg.starts_with('-') && !allowed.contains(&arg.as_str()) {
+                return Err(format!("unknown option {arg}"));
+            }
+            let mut value = || it.next().ok_or(format!("{arg} needs a value"));
+            match arg.as_str() {
+                "--apps" => o.layout.apps = value()?.into(),
+                "--programs" => o.layout.programs = value()?.into(),
+                "--trust" => o.trust.push(value()?),
+                "--require-signature" => o.require_signature = true,
+                "--keep-data" => o.keep_data = true,
+                _ => o.positional.push(arg),
+            }
+        }
+        Ok(o)
+    }
+
+    /// The built-in trusted keys, then those in the `--trust` files.
+    fn trusted(files: &[String]) -> Result<Vec<ed25519_dalek::VerifyingKey>, String> {
+        let mut trusted = keys::trusted();
+        for file in files {
+            let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+            trusted.push(keys::verifying_key(&text).map_err(|e| format!("{file}: {e}"))?);
+        }
+        Ok(trusted)
+    }
+
+    /// Runs `command` if it is a subcommand, else `None`.
+    pub fn dispatch(command: &str, args: impl Iterator<Item = String>) -> Option<ExitCode> {
+        let allowed: &[&str] = match command {
+            "install" => &["--apps", "--programs", "--trust", "--require-signature"],
+            "remove" => &["--apps", "--programs", "--keep-data"],
+            "list" => &["--apps", "--programs", "--trust"],
+            _ => return None,
+        };
+        let wanted = usize::from(command != "list");
+        let o = match options(args, allowed) {
+            Ok(o) if o.positional.len() == wanted => o,
+            Ok(_) => return Some(usage(&format!("{command}: wrong number of arguments"))),
+            Err(e) => return Some(usage(&e)),
+        };
+        Some(match run(command, &o) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("nest-launcher: {e}");
+                ExitCode::from(1)
+            }
+        })
+    }
+
+    fn usage(message: &str) -> ExitCode {
+        eprintln!("nest-launcher: {message}");
+        ExitCode::from(2)
+    }
+
+    fn run(command: &str, o: &Options) -> Result<(), String> {
+        match command {
+            "install" => {
+                let trusted = trusted(&o.trust)?;
+                let file = &o.positional[0];
+                let installed = if file == "-" {
+                    store::install(&o.layout, std::io::stdin().lock(), &trusted, o.require_signature)
+                } else {
+                    let source = std::fs::File::open(file).map_err(|e| format!("{file}: {e}"))?;
+                    store::install(&o.layout, source, &trusted, o.require_signature)
+                }
+                .map_err(|e| e.to_string())?;
+                let was = installed.previous.map(|old| format!(" (was {old})")).unwrap_or_default();
+                let signed = match installed.signer {
+                    Some(n) => format!("signed by key {n}"),
+                    None => "unsigned".to_owned(),
+                };
+                println!("installed {} {}{was}, {signed}", installed.id, installed.version);
+            }
+            "remove" => {
+                let id = &o.positional[0];
+                store::remove(&o.layout, id, o.keep_data).map_err(|e| e.to_string())?;
+                println!("removed {id}");
+            }
+            _ => {
+                let mut apps = store::list(&o.layout, &trusted(&o.trust)?);
+                apps.sort_by(|a, b| a.id.cmp(&b.id));
+                for app in apps {
+                    let signed = match app.signed {
+                        Some(true) => "signed",
+                        Some(false) => "unsigned",
+                        None => "-",
+                    };
+                    println!(
+                        "{}\t{}\t{}\t{signed}\t{}",
+                        app.id,
+                        app.name,
+                        app.version.as_deref().unwrap_or("-"),
+                        app.problem.as_deref().unwrap_or("")
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+}
 
 #[cfg(target_os = "linux")]
 mod unit {
@@ -264,6 +401,10 @@ mod unit {
 
 #[cfg(target_os = "linux")]
 fn main() -> ExitCode {
+    let mut args = std::env::args().skip(1);
+    if let Some(code) = args.next().and_then(|command| shell::dispatch(&command, args)) {
+        return code;
+    }
     let args = match unit::parse() {
         Ok(a) => a,
         Err(e) => {
@@ -282,6 +423,13 @@ fn main() -> ExitCode {
 
 #[cfg(not(target_os = "linux"))]
 fn main() -> ExitCode {
+    #[cfg(unix)]
+    {
+        let mut args = std::env::args().skip(1);
+        if let Some(code) = args.next().and_then(|command| shell::dispatch(&command, args)) {
+            return code;
+        }
+    }
     eprintln!("nest-launcher runs on the unit; on a computer, use the simulator (launcher-sim)");
     ExitCode::from(2)
 }
