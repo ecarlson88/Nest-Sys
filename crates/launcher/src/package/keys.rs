@@ -50,3 +50,16 @@ pub fn signer(manifest: &[u8], signature_text: &str, trusted: &[VerifyingKey]) -
 pub fn trusted() -> Vec<VerifyingKey> {
     TRUSTED.iter().filter_map(|text| verifying_key(text).ok()).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_trusted_key_parses() {
+        for text in TRUSTED {
+            assert!(verifying_key(text).is_ok(), "{text} is not a public key");
+        }
+        assert_eq!(trusted().len(), TRUSTED.len());
+    }
+}
