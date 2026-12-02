@@ -2,6 +2,7 @@
 //! /media/data/apps, run in place of the thermostat at boot.
 //!
 //!     nest-launcher [--apps /media/data/apps]
+//!         [--programs /media/scratch/.nest-apps]
 //!         [--state /media/data/launcher/state.json]
 //!         [--fb /dev/fb0] [--input /dev/input] [--no-boot-app]
 //!
@@ -11,6 +12,10 @@
 //! takes them back and shows the list. The console stays in graphics mode
 //! and the backlight stays the launcher's throughout; while an app runs,
 //! the app sets it, and the launcher's level is put back after.
+//!
+//! The list is read again when `.changed` in the apps folder changes (an
+//! install or remove), checked once a second while the list shows and
+//! once after an app returns.
 //!
 //! It runs until SIGTERM or SIGINT, stopping a running app first, then
 //! puts back what the display showed.
@@ -24,10 +29,11 @@ use std::process::ExitCode;
 mod unit {
     use std::path::{Path, PathBuf};
     use std::sync::atomic::Ordering;
-    use std::time::{Duration, Instant};
+    use std::time::{Duration, Instant, SystemTime};
 
     use launcher::catalog::Catalog;
     use launcher::home::{Action, Home};
+    use launcher::package::store::{self, Layout};
     use launcher::state::State;
     use launcher::Launcher;
     use nest_ui::device::{stop_flag, Backlight, Beeper, Console, Framebuffer, Inputs, Tones};
@@ -35,6 +41,7 @@ mod unit {
 
     pub struct Args {
         apps: PathBuf,
+        programs: PathBuf,
         state: PathBuf,
         fb: PathBuf,
         input: PathBuf,
@@ -44,6 +51,7 @@ mod unit {
     pub fn parse() -> Result<Args, String> {
         let mut a = Args {
             apps: "/media/data/apps".into(),
+            programs: "/media/scratch/.nest-apps".into(),
             state: "/media/data/launcher/state.json".into(),
             fb: "/dev/fb0".into(),
             input: "/dev/input".into(),
@@ -54,6 +62,7 @@ mod unit {
             let mut value = || it.next().ok_or(format!("{arg} needs a value"));
             match arg.as_str() {
                 "--apps" => a.apps = value()?.into(),
+                "--programs" => a.programs = value()?.into(),
                 "--state" => a.state = value()?.into(),
                 "--fb" => a.fb = value()?.into(),
                 "--input" => a.input = value()?.into(),
@@ -127,12 +136,44 @@ mod unit {
         Some(format!("{} dBm ({})", level, name.trim()))
     }
 
+    /// When the apps last changed: the time of `.changed`, if it is there.
+    fn changed_at(layout: &Layout) -> Option<SystemTime> {
+        std::fs::metadata(layout.changed()).and_then(|m| m.modified()).ok()
+    }
+
+    /// The apps, logging the folders that are not.
+    fn load(layout: &Layout) -> Catalog {
+        let catalog = Catalog::load(&layout.apps, &layout.programs, true);
+        for (id, why) in &catalog.skipped {
+            println!("nest-launcher: {}: not an app: {why}", layout.apps.join(id).display());
+        }
+        catalog
+    }
+
+    /// Reads the list again if the apps changed since `seen`.
+    fn reread(launcher: &mut Launcher, layout: &Layout, seen: &mut Option<SystemTime>) {
+        let now = changed_at(layout);
+        if now != *seen {
+            *seen = now;
+            launcher.home.reload(load(layout));
+            launcher.redraw();
+        }
+    }
+
     pub fn run(a: Args) -> std::io::Result<()> {
         let stop = stop_flag();
-        let catalog = Catalog::load(&a.apps, true);
-        for (id, why) in &catalog.skipped {
-            println!("nest-launcher: {}: not an app: {why}", a.apps.join(id).display());
+        let layout = Layout { apps: a.apps.clone(), programs: a.programs.clone() };
+        // An install running holds the lock and is not to be undone.
+        match store::lock(&layout) {
+            Ok(_lock) => {
+                for line in store::recover(&layout) {
+                    println!("nest-launcher: {line}");
+                }
+            }
+            Err(e) => println!("nest-launcher: not putting installs right this start: {e}"),
         }
+        let mut changed = changed_at(&layout);
+        let catalog = load(&layout);
         println!("nest-launcher {}: {} app(s) in {}", env!("CARGO_PKG_VERSION"), catalog.apps.len(), a.apps.display());
         let state = State::load(&a.state);
         let boot = if a.boot_app { state.boot_app(catalog.apps.iter().map(|x| x.id.as_str())) } else { None };
@@ -147,6 +188,7 @@ mod unit {
         let mut pending = boot.and_then(|id| launcher.home.catalog.index_of(&id)).map(Action::Launch);
         let mut checked = Instant::now();
         let mut refreshed = Instant::now();
+        let mut rechecked = Instant::now();
         while !stop.load(Ordering::SeqCst) {
             if let Some(Action::Launch(i)) = pending.take().or_else(|| launcher.take_action()) {
                 let app = launcher.home.catalog.apps[i].clone();
@@ -175,6 +217,7 @@ mod unit {
                 }
                 launcher.home.info = info();
                 launcher.redraw();
+                reread(&mut launcher, &layout, &mut changed);
                 continue;
             }
             let Some(s) = &mut screen else { break };
@@ -197,6 +240,10 @@ mod unit {
                     checked = Instant::now();
                     b.check();
                 }
+            }
+            if rechecked.elapsed() >= Duration::from_secs(1) {
+                rechecked = Instant::now();
+                reread(&mut launcher, &layout, &mut changed);
             }
             if refreshed.elapsed() >= Duration::from_secs(5) {
                 refreshed = Instant::now();

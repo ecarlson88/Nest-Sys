@@ -116,7 +116,7 @@ fn start(launcher: &mut Launcher, index: usize) -> StandIn {
 fn run(a: Args) -> std::io::Result<()> {
     let mut server = Server::bind(&a.listen)?;
     println!("open http://{}", a.listen);
-    let catalog = Catalog::load(&a.apps, false);
+    let catalog = Catalog::load(&a.apps, &a.apps.join(".programs"), false);
     for (id, why) in &catalog.skipped {
         println!("{}: not an app: {why}", a.apps.join(id).display());
     }

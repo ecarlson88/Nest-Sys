@@ -6,13 +6,16 @@
 //! ```
 //!
 //! The folder's name is the app's id (what the launcher remembers as last
-//! used). `name` is what the list shows (the id if left out). `exec` must
-//! be an absolute path, and on the unit in `/media/scratch/.nest-apps`:
-//! `/media/data` is mounted noexec. `args` are optional.
+//! used). `name` is what the list shows (the id if left out). `exec` is
+//! an absolute path, on the unit in `/media/scratch/.nest-apps`
+//! (`/media/data` is mounted noexec), or, for an installed package, a
+//! path inside `bin/` that runs from the app's folder in the programs
+//! folder (`<programs>/<id>/<exec>`). `args` are optional.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::package::exec_inside_bin;
 use nest_ui::canvas::Image;
 use serde_json::Value;
 
@@ -44,11 +47,12 @@ pub struct Catalog {
 }
 
 impl Catalog {
-    /// Reads every app in `dir`. A missing folder is an empty catalog.
+    /// Reads every app in `dir`, a relative `exec` running from
+    /// `programs/<id>`. A missing folder is an empty catalog.
     /// With `check_exec`, an app whose program is not there is listed with
     /// a problem (the simulator does not check: the programs are the
     /// unit's).
-    pub fn load(dir: &Path, check_exec: bool) -> Catalog {
+    pub fn load(dir: &Path, programs: &Path, check_exec: bool) -> Catalog {
         let mut c = Catalog::default();
         let Ok(entries) = std::fs::read_dir(dir) else { return c };
         for e in entries.flatten() {
@@ -60,7 +64,7 @@ impl Catalog {
             if id.starts_with('.') {
                 continue;
             }
-            match read_app(&id, &path, check_exec) {
+            match read_app(&id, &path, programs, check_exec) {
                 Ok(app) => c.apps.push(app),
                 Err(why) => c.skipped.push((id, why)),
             }
@@ -87,7 +91,7 @@ fn read_icon(id: &str, dir: &Path) -> Option<Arc<Image>> {
     }
 }
 
-fn read_app(id: &str, dir: &Path, check_exec: bool) -> Result<App, String> {
+fn read_app(id: &str, dir: &Path, programs: &Path, check_exec: bool) -> Result<App, String> {
     let file = dir.join("app.json");
     let text = std::fs::read(&file).map_err(|e| format!("app.json: {e}"))?;
     let v: Value = serde_json::from_slice(&text).map_err(|e| format!("app.json: {e}"))?;
@@ -98,8 +102,11 @@ fn read_app(id: &str, dir: &Path, check_exec: bool) -> Result<App, String> {
     };
     let exec = match v.get("exec") {
         Some(Value::String(s)) if Path::new(s).is_absolute() => PathBuf::from(s),
-        Some(Value::String(s)) => return Err(format!("app.json: \"exec\" should be an absolute path, not {s:?}")),
-        _ => return Err("app.json: \"exec\" (the program's absolute path) is missing".into()),
+        Some(Value::String(s)) if exec_inside_bin(s) => programs.join(id).join(s),
+        Some(Value::String(s)) => {
+            return Err(format!("app.json: \"exec\" should be an absolute path or a path inside bin/, not {s:?}"))
+        }
+        _ => return Err("app.json: \"exec\" (the program's path) is missing".into()),
     };
     let args = match v.get("args") {
         None => Vec::new(),
@@ -138,14 +145,14 @@ mod tests {
                 ("avc", r#"{"name": "OpenAVC", "exec": "/bin/sh"}"#),
                 ("bare", r#"{"exec": "/bin/sh"}"#),
                 ("broken", "{"),
-                ("relative", r#"{"exec": "bin/app"}"#),
+                ("relative", r#"{"exec": "app"}"#),
                 ("noexec", r#"{"name": "X"}"#),
             ],
         );
         std::fs::create_dir_all(dir.join("empty")).unwrap();
         std::fs::create_dir_all(dir.join(".hidden")).unwrap();
         std::fs::write(dir.join("stray.txt"), "").unwrap();
-        let c = Catalog::load(&dir, true);
+        let c = Catalog::load(&dir, &dir.join("programs"), true);
         let names: Vec<&str> = c.apps.iter().map(|a| a.name.as_str()).collect();
         assert_eq!(names, ["bare", "OpenAVC", "Q-SYS"]);
         let q = &c.apps[c.index_of("qsys").unwrap()];
@@ -160,9 +167,9 @@ mod tests {
     #[test]
     fn an_app_whose_program_is_missing_is_listed_with_why() {
         let dir = apps_dir("missing", &[("gone", r#"{"name": "Gone", "exec": "/nowhere/app"}"#)]);
-        let checked = Catalog::load(&dir, true);
+        let checked = Catalog::load(&dir, &dir.join("programs"), true);
         assert_eq!(checked.apps[0].problem.as_deref(), Some("/nowhere/app is not installed"));
-        assert_eq!(Catalog::load(&dir, false).apps[0].problem, None);
+        assert_eq!(Catalog::load(&dir, &dir.join("programs"), false).apps[0].problem, None);
     }
 
     #[test]
@@ -172,14 +179,34 @@ mod tests {
         std::fs::write(dir.join("bad/icon.png"), "not a png").unwrap();
         // Canvas::to_png writes RGB, which reading turns into RGBA.
         std::fs::write(dir.join("good/icon.png"), nest_ui::canvas::Canvas::new(8).to_png()).unwrap();
-        let c = Catalog::load(&dir, false);
+        let c = Catalog::load(&dir, &dir.join("programs"), false);
         let icons: Vec<bool> = c.apps.iter().map(|a| a.icon.is_some()).collect();
         assert_eq!(icons, [false, true, false]);
     }
 
     #[test]
     fn no_apps_folder_is_no_apps() {
-        let c = Catalog::load(Path::new("/nowhere/apps"), true);
+        let c = Catalog::load(Path::new("/nowhere/apps"), Path::new("/nowhere/programs"), true);
         assert!(c.apps.is_empty() && c.skipped.is_empty());
+    }
+
+    #[test]
+    fn a_relative_exec_runs_from_the_apps_program_folder() {
+        let dir = apps_dir("relative", &[("hello", r#"{"id":"hello","version":"1","exec":"bin/hello"}"#)]);
+        let programs = dir.join("programs");
+        std::fs::create_dir_all(programs.join("hello/bin")).unwrap();
+        std::fs::write(programs.join("hello/bin/hello"), "").unwrap();
+        let c = Catalog::load(&dir, &programs, true);
+        assert_eq!(c.apps[0].exec, programs.join("hello/bin/hello"));
+        assert_eq!(c.apps[0].problem, None);
+    }
+
+    #[test]
+    fn a_relative_exec_outside_bin_is_skipped_with_why() {
+        let dir = apps_dir("outside", &[("up", r#"{"exec":"bin/../x"}"#), ("elsewhere", r#"{"exec":"lib/x"}"#)]);
+        let c = Catalog::load(&dir, &dir.join("programs"), false);
+        assert!(c.apps.is_empty());
+        assert_eq!(c.skipped.len(), 2);
+        assert!(c.skipped.iter().all(|(_, why)| why.contains("exec")), "{:?}", c.skipped);
     }
 }

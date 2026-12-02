@@ -172,6 +172,23 @@ impl Home {
         };
     }
 
+    /// The apps changed: the list is `catalog` now. The focus stays on the
+    /// same app if it is still there, else on the same place, held to the
+    /// list; Settings and Info keep theirs. A page or notice that is open
+    /// stays.
+    pub fn reload(&mut self, catalog: Catalog) {
+        let new = catalog.apps.len();
+        self.focus = match self.focused() {
+            Entry::App(i) => {
+                let same = self.catalog.apps.get(i).and_then(|a| catalog.index_of(&a.id));
+                same.unwrap_or_else(|| i.min(new.saturating_sub(1)))
+            }
+            Entry::Settings => new,
+            Entry::Info => new + 1,
+        };
+        self.catalog = catalog;
+    }
+
     fn wake(&mut self, now_ms: u64) {
         self.asleep = false;
         self.last_input_ms = now_ms;
@@ -500,5 +517,39 @@ mod tests {
         // Never: stays on.
         h.state.screen_off = ScreenOff::Never;
         assert!(!h.tick(u64::MAX / 2));
+    }
+
+    #[test]
+    fn reloading_keeps_the_focus_on_the_same_app() {
+        let mut h = home(State::default());
+        h.focus = 2;
+        h.reload(Catalog { apps: vec![app("avc", None), app("gone", Some("missing"))], skipped: vec![] });
+        assert_eq!(h.focus, 1);
+        assert_eq!(h.focused(), Entry::App(1));
+        h.focus = 3;
+        h.reload(Catalog { apps: vec![app("avc", None)], skipped: vec![] });
+        assert_eq!(h.focused(), Entry::Info);
+        h.focus = 1;
+        h.reload(Catalog { apps: vec![app("avc", None), app("b", None)], skipped: vec![] });
+        assert_eq!(h.focused(), Entry::Settings);
+    }
+
+    #[test]
+    fn reloading_without_the_focused_app_stays_in_place() {
+        let mut h = home(State::default());
+        h.focus = 1;
+        h.mode = Mode::Info;
+        h.reload(Catalog { apps: vec![app("avc", None), app("gone", None)], skipped: vec![] });
+        assert_eq!((h.focused(), &h.mode), (Entry::App(1), &Mode::Info));
+        h.reload(Catalog { apps: vec![app("avc", None)], skipped: vec![] });
+        assert_eq!(h.focused(), Entry::App(0));
+        h.reload(Catalog::default());
+        assert_eq!(h.focused(), Entry::Settings);
+    }
+
+    #[test]
+    fn a_removed_last_app_is_not_started_at_boot() {
+        let state = State { last: Some("gone".into()), ..State::default() };
+        assert_eq!(state.boot_app(["a"]), None);
     }
 }

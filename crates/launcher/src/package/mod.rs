@@ -162,6 +162,12 @@ pub struct AppMeta {
     pub devices: Option<Vec<String>>,
 }
 
+/// Whether `exec` is a relative path inside `bin/`, with no empty, `.` or
+/// `..` part.
+pub fn exec_inside_bin(exec: &str) -> bool {
+    exec.starts_with("bin/") && exec.split('/').all(|part| !part.is_empty() && part != "." && part != "..")
+}
+
 impl AppMeta {
     pub fn parse(bytes: &[u8]) -> Result<AppMeta> {
         let value: Value = serde_json::from_slice(bytes).map_err(|e| Error(format!("{APP_JSON}: {e}")))?;
@@ -169,9 +175,7 @@ impl AppMeta {
         let id = Id::parse(field("id").map_or_else(|| err(format!("{APP_JSON}: no id")), Ok)?)?;
         let version = Version::parse(field("version").map_or_else(|| err(format!("{APP_JSON}: no version")), Ok)?)?;
         let exec = field("exec").map_or_else(|| err(format!("{APP_JSON}: no exec")), Ok)?;
-        let inside_bin =
-            exec.starts_with("bin/") && exec.split('/').all(|part| !part.is_empty() && part != "." && part != "..");
-        if !inside_bin {
+        if !exec_inside_bin(exec) {
             return err(format!("{APP_JSON}: exec {exec:?} must be a relative path inside bin/"));
         }
         let strings = |key: &str| -> Result<Option<Vec<String>>> {
