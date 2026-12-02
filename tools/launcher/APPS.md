@@ -17,7 +17,8 @@ A program and a folder:
 /media/data/apps/<id>/      the app's folder: settings and data
     app.json                required
     icon.png                optional
-/media/scratch/.nest-apps/<program>      the program
+/media/scratch/.nest-apps/<id>/bin/...   the programs, installed from a package
+/media/scratch/.nest-apps/<program>      the program, put on by hand (install-app.sh)
 ```
 
 The launcher lists every folder in `/media/data/apps` that holds an
@@ -59,7 +60,8 @@ bin/<program>    the programs, and any data they need beside them
 ```
 
 - `name`: shown in the list (the folder's name if left out).
-- `exec`: an absolute path. Required. **Programs go in
+- `exec`: required. In a package, relative inside `bin/` (above); for an
+  app put on by hand, an absolute path. **Programs go in
   `/media/scratch/.nest-apps`.** `/media/data` is mounted noexec, so a
   program there does not start; a crash of the launcher also leaves an app
   from elsewhere running.
@@ -250,6 +252,11 @@ By design, and not yet tried on a unit:
   keeps them for the next install of the same id; without it they go.
 - After a failure or a power cut the unit has the old version or the new one,
   never half.
+- Install and remove only while nobody restarts or stops the launcher. The
+  init script takes any running `nest-launcher`, an install or a remove
+  included, for the launcher: a restart then may end it, or record it as the
+  launcher. An install or remove cut off that way is finished or undone the
+  next time one runs (or the launcher starts); run it again.
 
 ### The old way
 
@@ -281,11 +288,17 @@ on /etc/init.d/nest-launcher restart
   give it 20 s before deciding the unit is gone.
 - The log: `on tail -n 40 /tmp/nest-launcher.log` (the one before it, from
   the last launcher start, is `.log.old`).
-- An app put on this way is taken off by hand: `on rm -r
-  /media/data/apps/hello`, its program, and a launcher restart. **Write such
-  paths out in full: `rm -r` with a variable that is empty has the whole
-  volume, settings and Wi-Fi included.** (`nest-app remove` is for apps
-  installed from a package.)
+- An app put on this way is taken off by hand:
+  `on rm -r /media/data/apps/hello`, its program, and a launcher restart.
+  **Write such paths out in full: `rm -r` with a variable that is empty has
+  the whole volume, settings and Wi-Fi included.** `nest-app remove` takes it
+  off too: its folder, and its program when that is named as the app's id
+  (`/media/scratch/.nest-apps/<id>`); a program with another name stays.
+- To move it over to a package, `nest-app install` a package of the same id.
+  It takes over the program at `/media/scratch/.nest-apps/<id>` that the
+  app's `app.json` names, and keeps its settings; a program with another name
+  stays, to remove by hand. A package whose id is the name of another app's
+  program is refused.
 - To run one by hand over SSH, without the launcher in the way (not tried):
   `monit unmonitor nest-launcher`, `/etc/init.d/nest-launcher stop`, then
   `NEST_APP_DIR=/media/data/apps/hello /media/scratch/.nest-apps/hello`;

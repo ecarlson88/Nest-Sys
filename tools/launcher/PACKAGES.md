@@ -105,7 +105,7 @@ Rust program that the later catalog install reuses:
 ```text
 nest-launcher install FILE|-     [--require-signature]
 nest-launcher remove ID          [--keep-data]
-nest-launcher list               (id, name, version, signed by, problem)
+nest-launcher list               (id, name, version, signed|unsigned|-, problem)
 ```
 
 - Program files go to `/media/scratch/.nest-apps/<id>/`, `app.json` and
@@ -124,8 +124,10 @@ nest-launcher list               (id, name, version, signed by, problem)
 - Over SSH a package may be unsigned (whoever has SSH is root already);
   `list` says which apps are unsigned. `--require-signature` is what the
   catalog install will use.
-- The trusted keys are built into the launcher
-  (`crates/launcher/keys/*.pub`), Erik's alone for now.
+- The trusted keys are built into the launcher (`TRUSTED` in
+  `crates/launcher/src/package/keys.rs`), empty until Erik's is added.
+- `list` shows `signed` (by a trusted key), `unsigned`, or `-` for an app
+  put on by hand, and replaces control characters in names and problems.
 
 ### On the computer
 
@@ -156,7 +158,11 @@ signed like a manifest (`catalog.sig`):
 ```
 
 The unit lists what is newer or not installed, downloads to scratch,
-and runs the same install with `--require-signature`. Open for then: where
+and runs the same install with `--require-signature`. Before installing
+from the network: bound the compressed input (the catalog's `size`, and a
+deadline for reading it), sanitise the catalog's names and summaries before
+showing them, and check the catalog's signature with `verify_strict`, as
+packages' are. Open for then: where
 it is hosted, HTTPS on the unit (its certificates are old; likely the
 launcher's own roots), and how choosing looks on the ring.
 
