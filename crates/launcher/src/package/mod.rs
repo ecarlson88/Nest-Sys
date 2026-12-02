@@ -11,6 +11,7 @@
 pub mod keys;
 pub mod pack;
 pub mod read;
+pub mod store;
 
 use std::fmt;
 
@@ -53,6 +54,19 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 fn err<T>(message: impl Into<String>) -> Result<T> {
     Err(Error(message.into()))
+}
+
+/// Whether an error is a full volume's.
+fn is_no_space(error: &std::io::Error) -> bool {
+    #[cfg(unix)]
+    if error.raw_os_error() == Some(libc::ENOSPC) {
+        return true;
+    }
+    error.kind() == std::io::ErrorKind::StorageFull
+}
+
+fn no_space(id: &str) -> Error {
+    Error(format!("no space left on the unit for {id}"))
 }
 
 /// An app's id: 1 to 32 characters of `a-z`, `0-9` and `-`, not starting

@@ -17,7 +17,8 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::{
-    err, keys, AppMeta, Error, Result, Version, APP_JSON, MANIFEST, MAX_FILES, MAX_SMALL, MAX_TOTAL, SIGNATURE,
+    err, is_no_space, keys, no_space, AppMeta, Error, Id, Result, Version, APP_JSON, MANIFEST, MAX_FILES, MAX_SMALL,
+    MAX_TOTAL, SIGNATURE,
 };
 
 /// A package read into its folder.
@@ -36,12 +37,21 @@ const MAX_LONG_NAME: u64 = 4096;
 const EXECUTABLE: u32 = 0o755;
 const PLAIN: u32 = 0o644;
 
+#[cfg(test)]
+thread_local! {
+    /// For tests: when not 0, writing a member fails as a full volume does
+    /// once the member passes this many bytes. Per thread, so that other
+    /// tests unpacking at the same time are not touched.
+    pub(crate) static FAIL_AFTER: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 /// Reads the package from `source` into `into`, which must not exist yet,
 /// and checks it: only regular files at plain relative paths, each once and
 /// listed in the manifest with its hash and mode, `app.json` agreeing with
 /// the manifest, and the signature, if any, by one of `trusted`. Members
 /// get their manifest mode (`manifest.json` and `manifest.sig` 0644), and
-/// everything is synced. On an error `into` is removed.
+/// everything is synced. On an error `into` is removed; a full volume is
+/// said as such, naming the app once its manifest has been read.
 pub fn unpack(source: impl Read, into: &Path, trusted: &[VerifyingKey], require_signature: bool) -> Result<Unpacked> {
     std::fs::create_dir(into).map_err(|e| Error(format!("{}: {e}", into.display())))?;
     let result = unpack_into(source, into, trusted, require_signature);
@@ -56,6 +66,15 @@ fn unpack_into(source: impl Read, into: &Path, trusted: &[VerifyingKey], require
     let mut written: BTreeMap<String, String> = BTreeMap::new();
     let mut folders: BTreeSet<PathBuf> = BTreeSet::new();
     let (mut manifest, mut signature, mut app_json) = (None, None, None);
+    // What a full volume's error names: the manifest's id once it is read.
+    let mut app = String::from("the app");
+    let failed = |app: &str, path: &str, e: io::Error| {
+        if is_no_space(&e) {
+            no_space(app)
+        } else {
+            Error(format!("{path}: {e}"))
+        }
+    };
 
     let mut archive = tar::Archive::new(GzDecoder::new(source));
     let mut long_name: Option<Vec<u8>> = None;
@@ -106,7 +125,7 @@ fn unpack_into(source: impl Read, into: &Path, trusted: &[VerifyingKey], require
             folders.insert(folder);
         }
         if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| Error(format!("{path}: {e}")))?;
+            std::fs::create_dir_all(parent).map_err(|e| failed(&app, &path, e))?;
         }
         let small = [MANIFEST, SIGNATURE, APP_JSON].contains(&path.as_str());
         let hash = if small {
@@ -118,7 +137,15 @@ fn unpack_into(source: impl Read, into: &Path, trusted: &[VerifyingKey], require
             if bytes.len() as u64 > MAX_SMALL {
                 return err(format!("{path} too large: more than {MAX_SMALL} bytes"));
             }
-            let hash = write_file(&target, &mut bytes.as_slice()).map_err(|e| Error(format!("{path}: {e}")))?;
+            if path == MANIFEST {
+                let id = serde_json::from_slice::<Value>(&bytes)
+                    .ok()
+                    .and_then(|value| value.get("id").and_then(Value::as_str).and_then(|id| Id::parse(id).ok()));
+                if let Some(id) = id {
+                    app = id.to_string();
+                }
+            }
+            let hash = write_file(&target, &mut bytes.as_slice()).map_err(|e| failed(&app, &path, e))?;
             match path.as_str() {
                 MANIFEST => manifest = Some(bytes),
                 SIGNATURE => signature = Some(bytes),
@@ -126,7 +153,7 @@ fn unpack_into(source: impl Read, into: &Path, trusted: &[VerifyingKey], require
             }
             hash
         } else {
-            write_file(&target, &mut entry).map_err(|e| Error(format!("{path}: {e}")))?
+            write_file(&target, &mut entry).map_err(|e| failed(&app, &path, e))?
         };
         written.insert(path, hash);
     }
@@ -167,12 +194,12 @@ fn unpack_into(source: impl Read, into: &Path, trusted: &[VerifyingKey], require
         let mode = modes.get(path).copied().unwrap_or(PLAIN);
         let file = File::open(into.join(path))?;
         set_mode(&file, mode)?;
-        file.sync_all()?;
+        file.sync_all().map_err(|e| failed(&app, path, e))?;
     }
     for folder in folders.iter().rev() {
-        sync_folder(folder)?;
+        sync_folder(folder).map_err(|e| failed(&app, &folder.display().to_string(), e))?;
     }
-    sync_folder(into)?;
+    sync_folder(into).map_err(|e| failed(&app, &into.display().to_string(), e))?;
     Ok(Unpacked { meta, manifest, signer })
 }
 
@@ -234,6 +261,8 @@ fn write_file(path: &Path, source: &mut impl Read) -> io::Result<String> {
     let mut file = options.open(path)?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; 64 << 10];
+    #[cfg(test)]
+    let mut size = 0u64;
     loop {
         let read = match source.read(&mut buffer) {
             Ok(0) => break,
@@ -241,6 +270,14 @@ fn write_file(path: &Path, source: &mut impl Read) -> io::Result<String> {
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(e) => return Err(e),
         };
+        #[cfg(test)]
+        {
+            size += read as u64;
+            let limit = FAIL_AFTER.with(std::cell::Cell::get);
+            if limit != 0 && size > limit {
+                return Err(io::ErrorKind::StorageFull.into());
+            }
+        }
         hasher.update(&buffer[..read]);
         file.write_all(&buffer[..read])?;
     }
@@ -278,12 +315,12 @@ fn set_mode(_file: &File, _mode: u32) -> io::Result<()> {
 }
 
 #[cfg(unix)]
-fn sync_folder(folder: &Path) -> io::Result<()> {
+pub(super) fn sync_folder(folder: &Path) -> io::Result<()> {
     File::open(folder)?.sync_all()
 }
 
 #[cfg(not(unix))]
-fn sync_folder(_folder: &Path) -> io::Result<()> {
+pub(super) fn sync_folder(_folder: &Path) -> io::Result<()> {
     Ok(())
 }
 
