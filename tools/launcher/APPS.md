@@ -24,6 +24,34 @@ The launcher lists every folder in `/media/data/apps` that holds an
 `app.json`. One app runs at a time, as root, and has the whole screen, ring,
 click, backlight and piezo until it ends.
 
+### As a package
+
+An app travels as one `.nestapp` file, a gzip-compressed GNU tar (pax
+headers are refused):
+
+```text
+manifest.json    the format, id, version, and every other file's SHA-256 and mode
+manifest.sig     the manifest's signature (optional)
+app.json         required
+icon.png         optional
+bin/<program>    the programs, and any data they need beside them
+```
+
+`nest-app pack` writes it. `app.json` in a package has more to say:
+
+```json
+{ "id": "hello", "name": "Hello", "version": "1.0.0", "exec": "bin/hello", "devices": ["diamond3"] }
+```
+
+- `id`: lower case `a-z`, `0-9` and `-`, 1 to 32 characters, not starting
+  with `-`; `nest-launcher` is not one.
+- `version`: one to four numbers with dots (`1.2.0`); a missing number is 0.
+- `exec`: relative, inside `bin/`. Installed, the program is in
+  `/media/scratch/.nest-apps/<id>/`.
+- `devices`: optional; the devices the app is for (the launcher runs on
+  `diamond3`).
+- `name` and `args` as below.
+
 ### app.json
 
 ```json
@@ -187,8 +215,40 @@ passed on a PC and failed there.
 ## Putting it on a unit
 
 The unit needs the launcher (`crates/launcher/install-unit.sh`, see
-[BOOT.md](BOOT.md)) and SSH. Keep `app.json`, and `icon.png` if it has one, in
-a folder named as the app's id:
+[BOOT.md](BOOT.md)) and SSH. `nest-app` (`cargo run -p launcher --bin
+nest-app --`) packs and installs over `ssh` as root; `NEST_SSH` names the ssh
+program and `SSH_OPTS` gives it options:
+
+```sh
+export SSH_OPTS="-i $HOME/.ssh/unfr0zen -o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa"
+unit=192.0.2.10        # the unit's address
+
+nest-app keygen ~/hello.key                    # once; keep the file private
+nest-app pack path/to/hello --program target/armv7-unknown-linux-musleabihf/release/examples/hello --sign ~/hello.key
+nest-app install $unit hello-1.0.0.nestapp
+nest-app list $unit
+nest-app remove $unit hello                    # --keep-data keeps its settings
+```
+
+`path/to/hello` holds `app.json`, and `icon.png` if there is one. Signing is
+optional. The file is checked here before connecting, and one login installs
+it: the list reads the change within about a second (not yet tried on a unit), and **the launcher is not
+restarted**.
+
+- An app that is running is not stopped: it goes on as it was, and the next
+  start is the new version. `install` says `(was 1.0.0)` when it replaces one.
+- Settings in the app's folder are kept by an install. `remove --keep-data`
+  keeps them for the next install of the same id; without it they go.
+- After a failure or a power cut the unit has the old version or the new one,
+  never half.
+- The built-in trusted signing keys are in
+  `crates/launcher/src/package/keys.rs`.
+
+### The old way
+
+`install-app.sh` still works, for an app put on by hand (no package, no
+version). It needs the launcher restarted to list a new app. Keep `app.json`,
+and `icon.png` if it has one, in a folder named as the app's id:
 
 ```sh
 export SSH_OPTS="-i $HOME/.ssh/unfr0zen -o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa"
@@ -214,9 +274,9 @@ on /etc/init.d/nest-launcher restart
   give it 20 s before deciding the unit is gone.
 - The log: `on tail -n 40 /tmp/nest-launcher.log` (the one before it, from
   the last launcher start, is `.log.old`).
-- To take an app off: `on rm -r /media/data/apps/hello` and its program, then
-  restart the launcher. **Write such paths out in full: `rm -r` with a
-  variable that is empty has the whole volume, settings and Wi-Fi included.**
+- To take an app installed this way off, use `nest-app remove` if it was
+  made from a package. Otherwise a hand-installed app is taken off by hand,
+  its folder and its program, and the launcher restarted.
 - To run one by hand over SSH, without the launcher in the way (not tried):
   `monit unmonitor nest-launcher`, `/etc/init.d/nest-launcher stop`, then
   `NEST_APP_DIR=/media/data/apps/hello /media/scratch/.nest-apps/hello`;
