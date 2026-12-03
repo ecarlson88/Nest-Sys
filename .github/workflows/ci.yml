@@ -37,7 +37,17 @@ jobs:
       - run: rustup component add clippy rustfmt
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --workspace --locked --all-targets -- -D warnings
-      - run: cargo test --workspace --locked
+      # A failing test's panic, also as an annotation on the check, so it
+      # shows without opening the log.
+      - name: cargo test
+        run: |
+          set -o pipefail
+          if ! cargo test --workspace --locked --no-fail-fast 2>&1 | tee test.log; then
+            msg=$(grep -E -A6 '^---- |panicked at|^error' test.log | head -80 |
+              sed -e 's/%/%25/g' -e 's/\r/%0D/g' | sed -e ':a' -e 'N' -e '$!ba' -e 's/\n/%0A/g')
+            echo "::error title=cargo test failed::${msg:-see the log}"
+            exit 1
+          fi
       # The install and package scripts' tests; init.sh runs on a unit.
       - run: |
           for t in host app edits; do
