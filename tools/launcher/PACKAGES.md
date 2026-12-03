@@ -46,7 +46,7 @@ can come later on the same format.
 How a unit decides to trust a package:
 
 - **A. One trusted key, contributions through Erik (chosen).** Packages
-  are signed with Erik's Ed25519 key, as main's setup bundles are; the
+  are signed with Erik's Ed25519 key, as unfr0zen's setup bundles were; the
   launcher holds a list of trusted keys with only that one. Others
   contribute by pull request. A second publisher later is one more key.
   Chosen: one publisher today, every app runs as root, so review first is
@@ -186,7 +186,7 @@ launcher's own roots), and how choosing looks on the ring.
   anything is replaced.
 - The init script tells apps from the launcher by their program being
   under `/media/scratch/.nest-apps`, which subfolders keep true.
-- Shared code: all of this is on `feature/launcher`.
+- Shared code: all of this is on `main`.
 
 ## Calls made in writing this (Erik to check)
 

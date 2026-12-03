@@ -100,29 +100,36 @@ the unit.
 ## Tests
 
 ```sh
-cargo test -p launcher -p nest-ui
+cargo test --workspace --locked
 ```
+
+CI (`.github/workflows/ci.yml`) also runs `pre-commit run --all-files`,
+clippy, the install scripts' tests and the launcher's build for the unit.
 
 ## Branches
 
 ```text
-main                        unfr0zen, as upstream has it
-└─ feature/launcher         launcher, nest-ui, boot (shared by every app)
-   ├─ feature/app-qsys      Q-SYS
-   ├─ feature/app-openavc   OpenAVC
-   ├─ feature/app-crestron  Crestron
-   └─ feature/app-extron    Extron
+main                        launcher, nest-ui, boot (shared by every app)
+├─ feature/app-qsys         Q-SYS
+├─ feature/app-openavc      OpenAVC
+├─ feature/app-crestron     Crestron
+├─ feature/app-extron       Extron
+├─ feature/app-pomodoro     Pomodoro
+└─ feature/app-macropad     USB macropad
 ```
 
-Shared code changes only on `feature/launcher`, and each app branch merges it
-in. See [APPS.md](tools/launcher/APPS.md), "Branches".
+Shared code changes only on `main`, and each app branch, named
+`feature/app-<id>`, merges it in. See [APPS.md](tools/launcher/APPS.md),
+"Branches".
 
 ## Built on unfr0zen
 
-This repository is a fork of [unfr0zen](https://github.com/unfr0zen/unfr0zen),
-which roots and frees the Nest over USB. Its code (`crates/unfr0zen-*`,
-`crates/nestlocal`, `platform/`) is still here, and `main` tracks upstream.
-To root the unit, or to back up and restore its NAND, follow
+This repository began as a fork of
+[unfr0zen](https://github.com/unfr0zen/unfr0zen), which roots and frees the
+Nest over USB, and no longer follows it: unfr0zen's own code was removed, and
+the tag `unfr0zen-base` marks the upstream commit it split from. A unit is
+still rooted with unfr0zen's release, and keeps the nestlocal service it
+installs. To root the unit, or to back up and restore its NAND, follow
 [unfr0zen's documentation](https://unfr0zen.com/). Please don't report
 Nest-Sys problems to unfr0zen.
 
@@ -137,5 +144,4 @@ Nest-Sys problems to unfr0zen.
 ## License
 
 [GNU General Public License v3.0](LICENSE), as unfr0zen. The Inter fonts in
-`crates/nest-ui/fonts` are under the SIL Open Font License. unfr0zen's
-bundled third-party parts keep their own licenses.
+`crates/nest-ui/fonts` are under the SIL Open Font License.

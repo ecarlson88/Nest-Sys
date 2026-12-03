@@ -112,7 +112,7 @@ this repository** (it is public); put them on the unit only.
 6. **Keep your files in `NEST_APP_DIR`** and write them whole: to `x.new`,
    `sync_all`, then rename over `x`. A power cut is the normal way to turn
    the unit off. Files with secrets: mode 600. `link::save` in
-   `crates/surface/src/link.rs` (`feature/qsys`) does all of it. The volume has 20 MB for
+   `crates/surface/src/link.rs` (`feature/app-qsys`) does all of it. The volume has 20 MB for
    every app together.
 
 The last app started is started again at boot. If it fails within 10 s of
@@ -129,7 +129,7 @@ starting twice in a row, the launcher stays on the list instead.
 - **The screen goes off after a while**, and the first input after only wakes
   it and does nothing else. Nothing does this for you: `device::Backlight`
   sets the level, and it fades over about 2 s, so do not draw something new
-  as it goes. `crates/surface` (`feature/qsys`) is the example; `hello` leaves it on.
+  as it goes. `crates/surface` (`feature/app-qsys`) is the example; `hello` leaves it on.
 - Draw only when something changed. A whole frame takes about 10 ms to draw
   and 24 ms to show (about 29 a second at most).
 
@@ -150,7 +150,7 @@ starting twice in a row, the launcher stays on the list instead.
 - **The kernel has no IP multicast.** Joining a group works but tells the
   network nothing, so most access points then forward none of it. mDNS does
   arrive (its group is forwarded anyway). For any other group send the IGMP
-  reports yourself: `crates/qsys/src/discover.rs` (`feature/qsys`) does.
+  reports yourself: `crates/qsys/src/discover.rs` (`feature/app-qsys`) does.
 - The clock is right only once nestlocal has set it over the network, some
   seconds after Wi-Fi is up; before that it can be 1969 or 2000. Measure time
   with `Instant`.
@@ -171,7 +171,7 @@ A new app in this repository is a crate in `crates/` (add it to `members` in
 repository, depend on it by git:
 
 ```toml
-nest-ui = { git = "https://github.com/ecarlson88/Nest-Sys", branch = "feature/launcher" }
+nest-ui = { git = "https://github.com/ecarlson88/Nest-Sys", branch = "main" }
 ```
 
 (Not tried.) The program can also be in any other language that builds to a
@@ -361,30 +361,30 @@ launcher.
 ## Branches
 
 ```text
-main                        unfr0zen, as upstream has it
-└─ feature/launcher         launcher, nest-ui, boot, this guide (shared)
-   ├─ feature/qsys          crates/qsys, crates/surface, tools/qsys
-   ├─ feature/app-openavc   tools/openavc, and its crate
-   ├─ feature/app-crestron  tools/crestron, and its crate
-   └─ feature/app-extron    tools/extron, and its crate
+main                        launcher, nest-ui, boot, this guide (shared)
+├─ feature/app-qsys         crates/qsys, crates/surface, tools/qsys
+├─ feature/app-openavc      tools/openavc, and its crate
+├─ feature/app-crestron     tools/crestron, and its crate
+├─ feature/app-extron       tools/extron, and its crate
+├─ feature/app-pomodoro     crates/pomodoro, tools/pomodoro
+└─ feature/app-macropad     tools/macropad
 ```
 
-- **Shared code changes on `feature/launcher` only:** `crates/launcher`,
-  `crates/nest-ui`, `tools/launcher`. An app that needs something of them has
-  it made there first.
+- **An app's branch is `feature/app-<id>`**, named after the app's id.
+- **Shared code changes on `main` only:** `crates/launcher`,
+  `crates/nest-ui`, `tools/launcher`, by pull request. An app that needs
+  something of them has it made there first.
 - **It flows down, never up:** an app's branch takes it with
-  `git merge feature/launcher`, and is never merged into it. (Merged rather
+  `git merge origin/main`, and is never merged into it. (Merged rather
   than rebased, as the branches are shared and nothing is force-pushed.)
 - **An app's branch touches its own folders**, and `Cargo.toml` and
   `Cargo.lock` for its crate. A conflict in `Cargo.lock`: take either side
   and run `cargo check`.
-- Do not make `feature/launcher` from an app's branch by deleting the app:
-  merged back, that deletes it there too.
+- Do not change `main` from an app's branch by deleting the app: merged
+  back, that deletes it there too.
 
 ## Other apps planned
 
 OpenAVC, Crestron and Extron have a branch each, with notes in
 `tools/<name>/HANDOFF.md`. Their ids on the spare are `openavc`, `crestron` and
 `extron`, listed as "Not installed" until their programs exist.
-(`feature/OpenAVC`, `feature/Crestron` and `feature/Extron` are the older
-branches the notes came from.)
