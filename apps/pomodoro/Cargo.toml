@@ -1,0 +1,19 @@
+[package]
+name = "pomodoro"
+version = "0.1.0"
+edition.workspace = true
+description = "A focus timer for the Nest launcher: 25/5 and 50/10 Pomodoro presets on the ring"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "pomodoro"
+path = "src/main.rs"
+
+[dependencies]
+nest-ui = { path = "../../crates/nest-ui" }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
