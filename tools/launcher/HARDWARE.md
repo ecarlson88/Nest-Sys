@@ -5,7 +5,7 @@ spare unit, on USB power (a PC's port, not a wall charger), 2026-11-30 to
 2026-12-01: firmware 6.3-5, unfr0zen's v0.6 scratch layout. [verified] was
 seen; the rest says what it is. Older findings (the display and ring as
 first measured, the sensors' serial line, nlclient's hand-over) are in
-`tools/qsys/HANDOFF.md` on `feature/app-qsys`.
+`apps/qsys/HANDOFF.md`.
 
 **State of the spare (2026-12-01):** boots into the launcher
 ([BOOT.md](BOOT.md)); rcS, rcH and monitrc are stock with unfr0zen's edits;

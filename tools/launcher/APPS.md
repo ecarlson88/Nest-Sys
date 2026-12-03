@@ -112,7 +112,7 @@ this repository** (it is public); put them on the unit only.
 6. **Keep your files in `NEST_APP_DIR`** and write them whole: to `x.new`,
    `sync_all`, then rename over `x`. A power cut is the normal way to turn
    the unit off. Files with secrets: mode 600. `link::save` in
-   `crates/surface/src/link.rs` (`feature/app-qsys`) does all of it. The volume has 20 MB for
+   `apps/qsys/surface/src/link.rs` does all of it. The volume has 20 MB for
    every app together.
 
 The last app started is started again at boot. If it fails within 10 s of
@@ -129,7 +129,7 @@ starting twice in a row, the launcher stays on the list instead.
 - **The screen goes off after a while**, and the first input after only wakes
   it and does nothing else. Nothing does this for you: `device::Backlight`
   sets the level, and it fades over about 2 s, so do not draw something new
-  as it goes. `crates/surface` (`feature/app-qsys`) is the example; `hello` leaves it on.
+  as it goes. `apps/qsys/surface` is the example; `hello` leaves it on.
 - Draw only when something changed. A whole frame takes about 10 ms to draw
   and 24 ms to show (about 29 a second at most).
 
@@ -150,7 +150,7 @@ starting twice in a row, the launcher stays on the list instead.
 - **The kernel has no IP multicast.** Joining a group works but tells the
   network nothing, so most access points then forward none of it. mDNS does
   arrive (its group is forwarded anyway). For any other group send the IGMP
-  reports yourself: `crates/qsys/src/discover.rs` (`feature/app-qsys`) does.
+  reports yourself: `apps/qsys/qsys/src/discover.rs` does.
 - The clock is right only once nestlocal has set it over the network, some
   seconds after Wi-Fi is up; before that it can be 1969 or 2000. Measure time
   with `Instant`.
