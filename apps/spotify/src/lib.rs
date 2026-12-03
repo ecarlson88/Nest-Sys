@@ -2,3 +2,4 @@
 //! parts, kept apart from the screen, ring, clock and network so that tests
 //! can drive them.
 pub mod player;
+pub mod screen_off;
