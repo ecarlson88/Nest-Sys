@@ -102,7 +102,9 @@ fn trust_adds_a_key_for_one_call() {
     assert!(err(&o).contains("does not trust"), "{}", err(&o));
 
     let o = run(dir.path(), &["install", "-", "--require-signature", "--trust", pubpath], &bytes);
-    assert_eq!(out(&o), "installed hello 1.0.0, signed by key 0\n", "{}", err(&o));
+    // Keys given with --trust are numbered after the built-in ones.
+    let expected = format!("installed hello 1.0.0, signed by key {}\n", keys::TRUSTED.len());
+    assert_eq!(out(&o), expected, "{}", err(&o));
 
     assert_eq!(out(&run(dir.path(), &["list"], b"")), "hello\tHello\t1.0.0\tunsigned\t\n");
     assert_eq!(out(&run(dir.path(), &["list", "--trust", pubpath], b"")), "hello\tHello\t1.0.0\tsigned\t\n");
