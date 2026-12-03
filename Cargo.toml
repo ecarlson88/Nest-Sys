@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/launcher", "crates/nest-ui"]
+members = ["apps/pomodoro", "crates/launcher", "crates/nest-ui"]
 
 [workspace.package]
 edition = "2021"
