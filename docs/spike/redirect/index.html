@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex">
+    <title>Redirect spike</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+      }
+      body {
+        margin: 0 auto;
+        max-width: 34rem;
+        padding: 1.5rem 1rem;
+        font:
+          1rem/1.5 system-ui,
+          sans-serif;
+      }
+      input,
+      button {
+        font: inherit;
+        padding: 0.5rem;
+        width: 100%;
+        box-sizing: border-box;
+        margin: 0.25rem 0 0.75rem;
+      }
+      a.test {
+        display: block;
+        padding: 0.75rem;
+        margin: 0.25rem 0 0.75rem;
+        border: 1px solid;
+        border-radius: 6px;
+        text-align: center;
+      }
+      #error {
+        color: #d33;
+      }
+      .muted {
+        opacity: 0.7;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Redirect spike</h1>
+    <p class="muted">
+      A throwaway test for the Spotify app (issue #1): can a phone go from this HTTPS page to a plain-HTTP address on the
+      local network? Nothing is stored or sent anywhere but the address you give.
+    </p>
+
+    <label for="to">Address on your Wi-Fi (private IPv4, with port)</label>
+    <input id="to" type="text" placeholder="192.168.1.20:8480" inputmode="url" autocomplete="off">
+    <p id="error"></p>
+
+    <h2>Test 1: redirect by script after a tap</h2>
+    <button id="t1" type="button">Go</button>
+
+    <h2>Test 2: redirect by script on load, with no tap</h2>
+    <p class="muted">
+      Like the real relay: this page opens again with the address in its URL and redirects at once. This is the one that
+      matters.
+    </p>
+    <a class="test" id="t2" href="./">Open test 2</a>
+
+    <h2>Test 3: a plain link</h2>
+    <a class="test" id="t3" href="./">Tap to go</a>
+
+    <script>
+      const PRIVATE = [/^10\./, /^192\.168\./, /^172\.(1[6-9]|2\d|3[01])\./];
+
+      function check(text) {
+        const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(:(\d{1,5}))?$/.exec(text);
+        if (!m || m.slice(1, 5).some((n) => Number(n) > 255)) return null;
+        if (m[6] && (Number(m[6]) < 1 || Number(m[6]) > 65535)) return null;
+        const ip = m.slice(1, 5).join(".");
+        return PRIVATE.some((r) => r.test(ip)) ? text : null;
+      }
+
+      function target(addr, test) {
+        return `http://${addr}/callback?code=SPIKE&state=SPIKE&test=${test}`;
+      }
+
+      const input = document.getElementById("to");
+      const error = document.getElementById("error");
+      const params = new URLSearchParams(location.search);
+
+      function update() {
+        const addr = check(input.value.trim());
+        error.textContent = addr || !input.value ? "" : "Give a private IPv4 address (10.x, 172.16-31.x, 192.168.x).";
+        document.getElementById("t2").href = addr ? `./?auto=1&to=${encodeURIComponent(addr)}` : "./";
+        document.getElementById("t3").href = addr ? target(addr, 3) : "./";
+        return addr;
+      }
+
+      input.addEventListener("input", update);
+      document.getElementById("t1").addEventListener("click", () => {
+        const addr = update();
+        if (addr) location.assign(target(addr, 1));
+      });
+
+      if (params.has("to")) {
+        input.value = params.get("to");
+        const addr = update();
+        if (addr && params.get("auto") === "1") location.replace(target(addr, 2));
+      }
+    </script>
+  </body>
+</html>
