@@ -1,0 +1,65 @@
+# Every push and pull request: the formatters and linters, the tests, and the
+# launcher built for the unit. The job `ci` passes only when all of them do,
+# and is the one check a branch's protection needs to require.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install pre-commit
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ hashFiles('.pre-commit-config.yaml') }}
+      - run: pre-commit run --all-files --show-diff-on-failure
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup component add clippy rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --workspace --locked --all-targets -- -D warnings
+      - run: cargo test --workspace --locked
+      # The install and package scripts' tests; init.sh runs on a unit.
+      - run: |
+          for t in host app edits; do
+            dash crates/launcher/tests/boot/$t.sh
+          done
+
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add armv7-unknown-linux-musleabihf
+      - uses: Swatinem/rust-cache@v2
+      - run: sh crates/launcher/build-unit.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nest-launcher-armv7
+          path: build/nest-launcher-armv7
+
+  ci:
+    if: always()
+    needs: [lint, test, unit]
+    runs-on: ubuntu-latest
+    steps:
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
