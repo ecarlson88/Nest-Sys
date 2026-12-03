@@ -1,9 +1,8 @@
-# Every formatter and linter, for CI (.circleci/lint.yml) and for a local run:
+# Every formatter and linter, for CI (.github/workflows/ci.yml) and for a
+# local run:
 #   pre-commit run --all-files
 # pre-commit installs each tool at the version pinned here; rustfmt comes from
-# the Rust toolchain. Submodules, patches and font licenses are excluded.
-# The website's HTML is linted, not formatted.
-exclude: ^(.*\.patch|assets/fonts/.*)$
+# the Rust toolchain. The website's HTML is linted, not formatted.
 
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
@@ -17,8 +16,6 @@ repos:
       - id: check-shebang-scripts-are-executable
       - id: check-toml
       - id: check-yaml
-        # Home Assistant's blueprints tag their inputs (!input).
-        args: [--unsafe]
       - id: end-of-file-fixer
       - id: mixed-line-ending
         args: [--fix=lf]
@@ -32,12 +29,6 @@ repos:
         language: system
         types: [rust]
         pass_filenames: false
-
-  - repo: https://github.com/pre-commit/mirrors-clang-format
-    rev: v23.1.5
-    hooks:
-      - id: clang-format
-        types_or: [c, c++]
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.17.5
@@ -72,15 +63,6 @@ repos:
     hooks:
       - id: taplo-format
 
-  - repo: https://github.com/AleksaC/hadolint-py
-    rev: v2.15.1
-    hooks:
-      - id: hadolint
-        # Debian's packages move within a release; the images pin their base instead.
-        args: [--ignore, DL3008]
-        # hadolint cannot parse a heredoc, which the build image's RUN steps use.
-        exclude: ^utils/ci/Dockerfile$
-
   - repo: https://github.com/DavidAnson/markdownlint-cli2
     rev: v0.24.1
     hooks:
@@ -88,18 +70,6 @@ repos:
 
   - repo: local
     hooks:
-      - id: selene
-        name: selene
-        entry: selene
-        language: rust
-        types: [lua]
-        additional_dependencies: ["cli:selene:0.31.0"]
-      - id: gersemi
-        name: gersemi
-        entry: gersemi --in-place
-        language: python
-        types: [cmake]
-        additional_dependencies: [gersemi==0.29.2]
       - id: prettier
         name: prettier
         entry: prettier --write --ignore-unknown

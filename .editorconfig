@@ -16,5 +16,5 @@ indent_size = 2
 indent_style = tab
 
 # The shell scripts, which shfmt reads this for.
-[{*.sh,*.init,initramfs-init,zigcc,zigcxx}]
+[{*.sh,*.init}]
 switch_case_indent = true
