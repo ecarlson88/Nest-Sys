@@ -24,7 +24,7 @@ the click to choose one.
 | Launcher                  | Boots on a gen 3 in place of nlclient. Tried on a spare unit on USB power. |
 | App packages (`nest-app`) | Built and tested on a computer. Not yet tried on a unit.                   |
 | Q-SYS app                 | On the `feature/app-qsys` branch.                                          |
-| OpenAVC, Crestron, Extron | Planned. Each has its own branch with notes.                               |
+| Planned apps              | Issues with their notes: OpenAVC, Crestron, Extron, USB macropad, …        |
 
 Only the **3rd generation** (`diamond3`) is supported, powered over USB with
 no base. Light and presence sensors aren't used: a turn or a click wakes the
@@ -106,21 +106,12 @@ cargo test --workspace --locked
 CI (`.github/workflows/ci.yml`) also runs `pre-commit run --all-files`,
 clippy, the install scripts' tests and the launcher's build for the unit.
 
-## Branches
+## Apps
 
-```text
-main                        launcher, nest-ui, boot (shared by every app)
-├─ feature/app-qsys         Q-SYS
-├─ feature/app-openavc      OpenAVC
-├─ feature/app-crestron     Crestron
-├─ feature/app-extron       Extron
-├─ feature/app-pomodoro     Pomodoro
-└─ feature/app-macropad     USB macropad
-```
-
-Shared code changes only on `main`, and each app branch, named
-`feature/app-<id>`, merges it in. See [APPS.md](tools/launcher/APPS.md),
-"Branches".
+Every app is on `main`, in `apps/<id>/`: its crate, its package folder
+(`app.json`, `icon.png`) and its notes. An app not started yet is an issue
+titled `app: ...` until its first code lands. See
+[APPS.md](tools/launcher/APPS.md), "Where apps live".
 
 ## Built on unfr0zen
 
