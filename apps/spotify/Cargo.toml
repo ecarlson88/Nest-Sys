@@ -1,0 +1,19 @@
+[package]
+name = "spotify"
+version = "0.1.0"
+edition.workspace = true
+description = "A remote for Spotify on the Nest launcher: play, pause, skip and volume for the active device"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "spotify"
+path = "src/main.rs"
+
+[dependencies]
+nest-ui = { path = "../../crates/nest-ui" }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"

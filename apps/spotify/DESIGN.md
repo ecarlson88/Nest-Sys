@@ -1,0 +1,114 @@
+# Spotify: design
+
+A remote for whatever is playing on the user's Spotify account. This is the
+design as settled in issue [#1](https://github.com/ecarlson88/Nest-Sys/issues/1)
+and its work plan; how each milestone is built is in [PLAN.md](PLAN.md).
+
+A control surface app for Spotify: the unit is a remote for whatever is playing on the user's Spotify account.
+
+## Playing screen (decided)
+
+Four controls on screen: **skip back**, **play/pause**, **skip forward** and **volume**. The screen also shows the **track**, **artist** and **album art**.
+
+Layout on the round screen:
+
+- **Top: two rows of text.** The artist on the first row, the track on the second. Keep clipping by the round edge to a minimum. A name too long for its row is cut short with "…".
+- **Middle: the album art**, centred. It's sized small enough for the two text rows to fit above it.
+- **Bottom: skip back, play/pause and skip forward**, in a row that curves slightly to follow the edge of the display.
+- **Volume:** at the middle of the left edge, for now.
+
+In volume mode, the volume ring is drawn around the edge of the display.
+
+The album art is drawn with a **round mask** to suit the round screen. This goes against Spotify's design guidelines (artwork in its original form, uncropped, 4 px corners). That's accepted, because the app is for personal use in Development Mode and won't apply for extended quota.
+
+- **Turning the ring** moves between the controls. The selected one is highlighted.
+- **Clicking** skip back, play/pause or skip forward does it straight away.
+- **Clicking volume** enters volume mode, and a ring around the edge of the display shows the level:
+  - Turning the ring sets the volume.
+  - Clicking goes back to choosing a control. There's no mute.
+- It always controls the **active device**, so there's no device picker.
+- If the active device doesn't allow remote volume (`supports_volume` false), the volume control is greyed out.
+
+### Feedback: close to real time
+
+The Web API doesn't push changes, so:
+
+- Poll `GET /v1/me/player` **every 5 seconds** for now. Tune it once measured on a unit.
+- A change made elsewhere (e.g. on a phone) shows within 5 s. The track's progress can count up on the unit between polls.
+- Re-read straight after every command, so the screen follows a click within a moment.
+- Show the change on screen as soon as the user acts, and correct it from the next poll.
+- While the ring is turning in volume mode, send volume at most every ~250 ms, plus the final value when turning stops.
+- On `429`, wait as long as `Retry-After` says.
+
+### Other states
+
+- **Nothing playing or no active device:** the Spotify logo.
+- **A problem** (no network, rate limited, Premium needed, …): the Spotify logo with a short, friendly message below. For example "Can't reach Spotify. Check Wi-Fi."
+- **Sign-in expired or revoked:** the logo, a message ("Sign in to Spotify again") and the setup QR code right on that screen. It starts the same setup page as the first sign-in, with the saved Client ID filled in. Settings also has a "Sign in again" entry.
+- **The Spotify logo** is Spotify's trademark, so it's kept off the repository, like the Q-SYS logo, and put on the unit separately. Check Spotify's brand guidelines before publishing the app.
+
+## API: Spotify Web API (decided)
+
+The app uses the official Web API's player endpoints (`/v1/me/player`). The unit doesn't play audio, so a Spotify Connect receiver (librespot) isn't used.
+
+Limits to design around:
+
+- Controlling playback needs **Spotify Premium**.
+- A Development Mode app (since Feb/Mar 2026) must be owned by a Premium account and can have at most **5 users**. Extended quota is mostly granted to large companies, so **each user registers their own Client ID** in Spotify's developer dashboard.
+- The API doesn't push changes: the app polls the current playback state and backs off on `429`.
+- Outbound HTTPS to `accounts.spotify.com` and `api.spotify.com`. The unit's system certificates are old, so the app likely ships its own roots (e.g. rustls with bundled roots).
+
+## Sign-in: QR code and a relay page on GitHub Pages (decided)
+
+Since 27 Nov 2025, Spotify only accepts redirect URIs that are HTTPS or an explicit loopback IP (`127.0.0.1`). So it can't send the phone back to `http://<unit>/` directly.
+
+1. The unit makes a PKCE verifier, which stays on the unit, and a one-time `state`.
+2. The user scans a QR code on the unit and, on their phone, opens Spotify's authorize page. The unit's LAN address travels in `state`.
+3. Spotify redirects the phone to a static HTTPS relay page on this repository's GitHub Pages site, `https://ecarlson88.github.io/Nest-Sys/spotify/callback/`. The relay forwards it to `http://<unit address>/callback?code=…&state=…`. The phone must be on the same Wi-Fi as the unit.
+4. The unit checks `state`, trades the code and verifier for tokens, and saves the refresh token in `/media/data/apps/spotify/`.
+
+Each user registers that URL as the redirect URI in their Spotify app.
+
+Before Pages is turned on, `docs/` is cleared of unfr0zen's website and its `CNAME` (`unfr0zen.com`) is removed. This repository is a fork of `unfr0zen/unfr0zen`, and `docs/` becomes Nest-Sys's own site (#4).
+
+The relay forwards only to private LAN addresses (RFC 1918), so it can't be used as an open redirect. The code it passes on is useless without the verifier.
+
+## Entering the Client ID
+
+**Proposed: the app serves its own setup page.**
+
+While the setup screen is open, the app runs a small plain-HTTP server (like `nest-ui`'s simulator server in `crates/nest-ui/src/sim.rs`). The QR code opens it with a one-time code. The page takes the Client ID and starts the Spotify sign-in, and the same server receives `/callback`. So one QR code covers the whole setup.
+
+- The server only runs while the setup screen is shown, and refuses requests without the one-time code.
+- With PKCE there's no client secret, and the Client ID isn't secret.
+
+**Fallback:** write the Client ID to a file in `/media/data/apps/spotify/` over SSH.
+
+**Later:** if Sonos or Music Assistant need the same thing, move the setup page into `nest-ui`, or into a settings page in the launcher shared by all apps.
+
+## References
+
+- <https://developer.spotify.com/documentation/web-api/concepts/redirect_uri>
+- <https://developer.spotify.com/blog/2025-02-12-increasing-the-security-requirements-for-integrating-with-spotify>
+- <https://techcrunch.com/2026/02/06/spotify-changes-developer-mode-api-to-require-premium-accounts-limits-test-users>
+
+## Decided since (2026-12-03)
+
+1. **Screen off while playing:** the launcher's screen-off setting. Poll every 30 s while the screen is off, once as soon as it wakes, and fetch no art while it's off.
+2. **Track progress:** a thin ring around the art, peeking out from behind it (10 px, about 6 px showing, no track). It also sets a poll for when the track should end.
+3. **Port:** a fixed 8480, carried in `state`; not port 80.
+4. **Problem messages,** under the logo:
+   - No network or a timeout: "Can't reach Spotify. Check Wi-Fi."
+   - Rate limited (429): "Spotify asked us to slow down. Trying again soon."
+   - Not Premium (403): "Spotify Premium is needed to control playback."
+   - Spotify's own error (5xx): "Spotify isn't responding. Trying again."
+   - Sign-in expired: "Sign in to Spotify again", with the QR code.
+   - No Client ID yet: the setup screen (QR), not a message.
+5. **Volume mode:** the art and progress ring fade to 15% and the level shows over the art. **Colour:** Spotify green for the arcs and the selection.
+
+## Calls made in the M1 plan
+
+- **Control order:** the ring steps Volume → Previous → Play/Pause → Next, clockwise forward (left to right across the screen), and stops at the ends with `End`. It starts on Play/Pause.
+- **Greyed volume** (`supports_volume` false) is skipped by the ring rather than selectable.
+- **Previous and Next** change nothing on screen until the poll that follows; only Play/Pause is shown at once.
+- **The menu** (hold, then release) has two items, "Sign in again" and "Back", and closes itself after 15 s untouched, as pomodoro's does.
