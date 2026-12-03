@@ -4,3 +4,4 @@
 pub mod player;
 pub mod poll;
 pub mod screen_off;
+pub mod volume;
