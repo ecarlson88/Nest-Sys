@@ -6,7 +6,8 @@
 use crate::net::{Outcome, Problem, Reply, Request, Sent};
 use crate::player::Playback;
 use crate::poll::Poller;
-use nest_ui::input::Event;
+use crate::volume::Throttle;
+use nest_ui::input::{Event, ListGear};
 use nest_ui::Sound;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +52,11 @@ pub enum Screen {
     },
 }
 
+/// The menu goes back by itself after this long untouched.
+pub const MENU_CLOSE_MS: u64 = 15_000;
+/// The volume when the device does not say.
+pub const VOLUME_UNKNOWN: u8 = 50;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Light {
     On,
@@ -71,6 +77,7 @@ enum Status {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode {
     Controls,
+    Volume,
     Setup,
 }
 
@@ -93,6 +100,10 @@ pub struct App {
     current: Option<Playback>,
     received_ms: u64,
     poller: Poller,
+    throttle: Throttle,
+    gear: ListGear,
+    /// The click went down on a dark screen: it only wakes it.
+    waking: bool,
     /// The id the next request takes.
     next_id: u64,
     /// The poll in flight.
@@ -123,6 +134,9 @@ impl App {
             current: None,
             received_ms: now_ms,
             poller: Poller::default(),
+            throttle: Throttle::default(),
+            gear: ListGear::default(),
+            waking: false,
             next_id: 1,
             poll_id: None,
             command_id: 0,
@@ -138,6 +152,7 @@ impl App {
         match (self.mode, self.status) {
             (Mode::Setup, _) => Screen::Setup,
             (_, Status::Starting) => Screen::Starting,
+            (Mode::Volume, Status::Playing) => Screen::Volume,
             (_, Status::Playing) => Screen::Playing { focus: self.focus },
             (_, Status::Idle) => Screen::Idle,
             (_, Status::Problem(p)) => Screen::Problem(p),
@@ -172,8 +187,135 @@ impl App {
         self.current.as_ref()?.track.as_ref()?.art_url.as_deref()
     }
 
-    pub fn handle(&mut self, _ev: Event, _now_ms: u64) {
-        unimplemented!()
+    pub fn handle(&mut self, ev: Event, now_ms: u64) {
+        let awake = self.light(now_ms) == Light::On;
+        self.touched_ms = now_ms;
+        if !awake {
+            self.poller.soon();
+        }
+        match ev {
+            Event::Turn(n) if awake => self.turn(n, now_ms),
+            Event::Turn(_) => {}
+            Event::Down => {
+                self.waking = !awake;
+                self.gear.clear();
+            }
+            Event::Click if !self.waking => self.click(now_ms),
+            Event::Click => {}
+            Event::Hold => self.held_ms = Some(now_ms),
+            Event::Up => {
+                if self.held_ms.take().is_some() {
+                    self.hold_released();
+                }
+            }
+            Event::LongHold => self.quit = true,
+        }
+    }
+
+    /// The controls the ring steps through, in order.
+    fn controls(&self) -> Vec<Control> {
+        let volume = self.current.as_ref().is_some_and(|p| p.device.supports_volume);
+        [Control::Volume, Control::Previous, Control::PlayPause, Control::Next]
+            .into_iter()
+            .filter(|&c| volume || c != Control::Volume)
+            .collect()
+    }
+
+    /// Steps `at` by `steps` within `0..n`, with a Tick for a move and an End
+    /// against an end.
+    fn step(&mut self, at: usize, steps: i32, n: usize) -> usize {
+        let to = (at as i64 + steps as i64).clamp(0, n as i64 - 1) as usize;
+        if to != at {
+            self.sounds.push(Sound::Tick);
+        }
+        if to as i64 != at as i64 + steps as i64 {
+            self.sounds.push(Sound::End);
+        }
+        to
+    }
+
+    fn turn(&mut self, detents: i32, now_ms: u64) {
+        match self.screen() {
+            Screen::Playing { focus } => {
+                let steps = self.gear.feed(detents);
+                if steps != 0 {
+                    let controls = self.controls();
+                    let at = controls.iter().position(|&c| c == focus).unwrap_or(0);
+                    let to = self.step(at, steps, controls.len());
+                    self.focus = controls[to];
+                }
+            }
+            Screen::Menu { at } => {
+                let steps = self.gear.feed(detents);
+                if steps != 0 {
+                    self.menu = Some(self.step(at, steps, Self::MENU.len()));
+                }
+            }
+            Screen::Volume => {
+                let Some(p) = self.current.as_mut() else { return };
+                let was = p.device.volume_percent.unwrap_or(VOLUME_UNKNOWN);
+                let want = was as i32 + detents;
+                let to = want.clamp(0, 100) as u8;
+                p.device.volume_percent = Some(to);
+                if to != was {
+                    self.sounds.push(Sound::Tick);
+                }
+                if to as i32 != want {
+                    self.sounds.push(Sound::End);
+                }
+                if let Some(v) = self.throttle.set(to, now_ms) {
+                    self.command(Request::Volume(v), now_ms);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn click(&mut self, now_ms: u64) {
+        match self.screen() {
+            Screen::Playing { focus } => match focus {
+                Control::PlayPause => {
+                    let received_ms = self.received_ms;
+                    let Some(p) = self.current.as_mut() else { return };
+                    p.progress_ms = p.progress_at(received_ms, now_ms);
+                    p.is_playing = !p.is_playing;
+                    self.received_ms = now_ms;
+                    self.poller.track_ends_at(p.ends_at(now_ms));
+                    let request = if p.is_playing { Request::Play } else { Request::Pause };
+                    self.command(request, now_ms);
+                }
+                Control::Previous => self.command(Request::Previous, now_ms),
+                Control::Next => self.command(Request::Next, now_ms),
+                Control::Volume => self.mode = Mode::Volume,
+            },
+            Screen::Volume => {
+                self.mode = Mode::Controls;
+                self.focus = Control::Volume;
+            }
+            Screen::Menu { at } => {
+                self.menu = None;
+                if Self::MENU[at] == MenuItem::SignInAgain {
+                    self.mode = Mode::Setup;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn hold_released(&mut self) {
+        if self.menu.is_some() {
+            self.menu = None;
+        } else if self.signed_in || self.mode != Mode::Setup {
+            self.gear.clear();
+            self.menu = Some(0);
+        }
+    }
+
+    /// Sends a command, unless Spotify has asked the app to wait.
+    fn command(&mut self, request: Request, now_ms: u64) {
+        if !self.poller.held(now_ms) {
+            self.send(request, now_ms);
+        }
     }
 
     pub fn reply(&mut self, reply: Reply, now_ms: u64) {
@@ -189,6 +331,14 @@ impl App {
                 }
                 let has_track = playback.as_ref().is_some_and(|p| p.track.is_some());
                 self.poller.track_ends_at(playback.as_ref().and_then(|p| p.ends_at(now_ms)));
+                let volume = has_track && playback.as_ref().is_some_and(|p| p.device.supports_volume);
+                if !volume && (self.mode == Mode::Volume || self.focus == Control::Volume) {
+                    if self.mode == Mode::Volume {
+                        self.mode = Mode::Controls;
+                    }
+                    self.focus = Control::PlayPause;
+                    self.throttle.clear();
+                }
                 self.current = playback;
                 self.received_ms = now_ms;
                 self.status = if has_track { Status::Playing } else { Status::Idle };
@@ -209,6 +359,12 @@ impl App {
     /// Time going by: polls due, the volume throttle, the menu closing.
     pub fn tick(&mut self, now_ms: u64) {
         let screen_on = self.light(now_ms) == Light::On;
+        if self.menu.is_some() && now_ms.saturating_sub(self.touched_ms) >= MENU_CLOSE_MS {
+            self.menu = None;
+        }
+        if let Some(v) = self.throttle.tick(now_ms) {
+            self.command(Request::Volume(v), now_ms);
+        }
         if self.signed_in && !self.stopped && self.poller.due(now_ms, screen_on) {
             self.send(Request::Poll, now_ms);
         }
@@ -365,5 +521,260 @@ mod tests {
         assert_eq!(a.light(60_000), Light::Off);
         assert_eq!(a.art_wanted(60_000), None);
         a.tick(60_000);
+    }
+}
+
+#[cfg(test)]
+mod input_tests {
+    use super::tests::{playing, poll_answer, track_playback};
+    use super::*;
+    use nest_ui::input::{HOLD_MS, LONG_HOLD_MS};
+
+    fn turn(a: &mut App, detents: i32, now_ms: u64) {
+        a.handle(Event::Turn(detents), now_ms);
+    }
+
+    fn click(a: &mut App, now_ms: u64) {
+        for ev in [Event::Down, Event::Up, Event::Click] {
+            a.handle(ev, now_ms);
+        }
+    }
+
+    /// A hold let go before the long hold.
+    fn hold(a: &mut App, now_ms: u64) {
+        a.handle(Event::Down, now_ms);
+        a.handle(Event::Hold, now_ms + HOLD_MS);
+        a.handle(Event::Up, now_ms + HOLD_MS + 300);
+    }
+
+    fn long_hold(a: &mut App, now_ms: u64) {
+        a.handle(Event::Down, now_ms);
+        a.handle(Event::Hold, now_ms + HOLD_MS);
+        a.handle(Event::LongHold, now_ms + LONG_HOLD_MS);
+    }
+
+    fn sent(a: &mut App) -> Vec<Request> {
+        a.out.drain(..).map(|s| s.request).collect()
+    }
+
+    fn focus(a: &App) -> Control {
+        match a.screen() {
+            Screen::Playing { focus } => focus,
+            other => panic!("not playing: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn ring_steps_the_controls_in_order() {
+        let mut a = playing();
+        turn(&mut a, 2, 1_000);
+        assert_eq!(focus(&a), Control::Next);
+        a.sounds.clear();
+        turn(&mut a, 2, 1_100);
+        assert_eq!(focus(&a), Control::Next);
+        assert!(a.sounds.contains(&Sound::End));
+        turn(&mut a, -6, 1_200);
+        assert_eq!(focus(&a), Control::Volume);
+        a.sounds.clear();
+        turn(&mut a, -2, 1_300);
+        assert_eq!(focus(&a), Control::Volume);
+        assert!(a.sounds.contains(&Sound::End));
+    }
+
+    #[test]
+    fn greyed_volume_is_skipped() {
+        let mut a = App::new(true, Some(60_000), 0);
+        let mut p = track_playback(true, 0);
+        p.device.supports_volume = false;
+        poll_answer(&mut a, 0, Outcome::Player(Some(p)));
+        turn(&mut a, -4, 1_000);
+        assert_eq!(focus(&a), Control::Previous);
+        assert!(a.sounds.contains(&Sound::End));
+    }
+
+    #[test]
+    fn click_play_pause_shows_at_once_and_sends() {
+        let mut a = playing();
+        click(&mut a, 1_000);
+        assert!(!a.playback().unwrap().is_playing);
+        assert_eq!(sent(&mut a), [Request::Pause]);
+        click(&mut a, 2_000);
+        assert!(a.playback().unwrap().is_playing);
+        assert_eq!(sent(&mut a), [Request::Play]);
+    }
+
+    #[test]
+    fn pausing_stops_the_progress_where_it_is() {
+        let mut a = playing();
+        click(&mut a, 4_000);
+        assert_eq!(a.progress(9_000), Some((14_000, 200_000)));
+    }
+
+    #[test]
+    fn click_next_and_previous_send() {
+        let mut a = playing();
+        turn(&mut a, 2, 1_000);
+        click(&mut a, 1_000);
+        turn(&mut a, -4, 1_000);
+        click(&mut a, 1_000);
+        assert_eq!(sent(&mut a), [Request::Next, Request::Previous]);
+    }
+
+    #[test]
+    fn volume_mode_turns_and_throttles() {
+        let mut a = playing();
+        turn(&mut a, -4, 0);
+        click(&mut a, 0);
+        assert_eq!(a.screen(), Screen::Volume);
+        turn(&mut a, 3, 0);
+        turn(&mut a, 2, 100);
+        assert_eq!(sent(&mut a), [Request::Volume(43)]);
+        assert_eq!(a.playback().unwrap().device.volume_percent, Some(45), "shown at once");
+        a.tick(249);
+        assert!(sent(&mut a).is_empty());
+        a.tick(250);
+        assert_eq!(sent(&mut a), [Request::Volume(45)]);
+        click(&mut a, 300);
+        assert_eq!(a.screen(), Screen::Playing { focus: Control::Volume });
+    }
+
+    #[test]
+    fn volume_stops_at_its_ends() {
+        let mut a = App::new(true, Some(60_000), 0);
+        let mut p = track_playback(true, 0);
+        p.device.volume_percent = Some(99);
+        poll_answer(&mut a, 0, Outcome::Player(Some(p)));
+        turn(&mut a, -4, 0);
+        click(&mut a, 0);
+        a.sounds.clear();
+        turn(&mut a, 3, 0);
+        assert_eq!(a.playback().unwrap().device.volume_percent, Some(100));
+        assert!(a.sounds.contains(&Sound::End));
+    }
+
+    #[test]
+    fn volume_mode_ends_when_the_device_loses_volume() {
+        let mut a = playing();
+        turn(&mut a, -4, 0);
+        click(&mut a, 0);
+        turn(&mut a, 1, 4_900);
+        turn(&mut a, 1, 4_950);
+        assert_eq!(sent(&mut a), [Request::Volume(41)]);
+        let mut p = track_playback(true, 5_000);
+        p.device.supports_volume = false;
+        poll_answer(&mut a, 5_000, Outcome::Player(Some(p)));
+        assert_eq!(a.screen(), Screen::Playing { focus: Control::PlayPause });
+        a.tick(6_000);
+        assert!(!sent(&mut a).contains(&Request::Volume(42)), "the waiting value is dropped");
+
+        let mut a = playing();
+        turn(&mut a, -4, 0);
+        click(&mut a, 0);
+        poll_answer(&mut a, 5_000, Outcome::Player(None));
+        assert_eq!(a.screen(), Screen::Idle);
+        poll_answer(&mut a, 10_000, Outcome::Player(Some(track_playback(true, 0))));
+        assert_eq!(a.screen(), Screen::Playing { focus: Control::PlayPause }, "not back in volume mode");
+    }
+
+    #[test]
+    fn hold_released_opens_the_menu_and_long_hold_quits() {
+        let mut screens: Vec<App> = Vec::new();
+        screens.push(playing());
+        let mut volume = playing();
+        turn(&mut volume, -4, 0);
+        click(&mut volume, 0);
+        screens.push(volume);
+        for outcome in [Outcome::Player(None), Outcome::Failed(Problem::Offline), Outcome::SignInExpired] {
+            let mut a = playing();
+            poll_answer(&mut a, 5_000, outcome);
+            screens.push(a);
+        }
+        screens.push(App::new(true, Some(60_000), 0));
+        for mut a in screens {
+            let before = a.screen();
+            hold(&mut a, 10_000);
+            assert_eq!(a.screen(), Screen::Menu { at: 0 }, "from {before:?}");
+            hold(&mut a, 11_500);
+            assert_eq!(a.screen(), before, "the menu goes back");
+            long_hold(&mut a, 13_000);
+            assert!(a.quit, "long hold from {before:?}");
+        }
+        let mut setup = App::new(false, Some(60_000), 0);
+        hold(&mut setup, 1_000);
+        assert_eq!(setup.screen(), Screen::Setup, "nothing to go back to");
+        long_hold(&mut setup, 3_000);
+        assert!(setup.quit);
+    }
+
+    #[test]
+    fn menu_sign_in_again_goes_to_setup() {
+        let mut a = playing();
+        hold(&mut a, 1_000);
+        click(&mut a, 2_000);
+        assert_eq!(a.screen(), Screen::Setup);
+
+        let mut a = playing();
+        hold(&mut a, 1_000);
+        turn(&mut a, 2, 2_000);
+        assert_eq!(a.screen(), Screen::Menu { at: 1 });
+        click(&mut a, 2_100);
+        assert_eq!(a.screen(), Screen::Playing { focus: Control::PlayPause });
+    }
+
+    #[test]
+    fn menu_closes_after_15_s() {
+        let mut a = playing();
+        hold(&mut a, 1_000);
+        a.tick(1_000 + HOLD_MS + 300 + 14_999);
+        assert_eq!(a.screen(), Screen::Menu { at: 0 });
+        a.tick(1_000 + HOLD_MS + 300 + 15_000);
+        assert_eq!(a.screen(), Screen::Playing { focus: Control::PlayPause });
+    }
+
+    #[test]
+    fn screen_goes_off_after_the_launchers_delay() {
+        let a = App::new(true, Some(60_000), 0);
+        assert_eq!(a.light(59_999), Light::On);
+        assert_eq!(a.light(60_000), Light::Off);
+        let a = App::new(true, None, 0);
+        assert_eq!(a.light(10_000_000), Light::On);
+    }
+
+    #[test]
+    fn first_press_after_off_only_wakes() {
+        let mut a = playing();
+        poll_answer(&mut a, 60_000, Outcome::Player(Some(track_playback(true, 70_000))));
+        click(&mut a, 70_000);
+        assert_eq!(a.light(70_000), Light::On);
+        assert!(a.playback().unwrap().is_playing, "the click did nothing");
+        a.tick(70_000);
+        assert_eq!(sent(&mut a), [Request::Poll], "waking polls at once");
+
+        let mut a = playing();
+        turn(&mut a, 2, 61_000);
+        assert_eq!(focus(&a), Control::PlayPause, "a turn while off only wakes");
+    }
+
+    #[test]
+    fn waking_press_still_holds() {
+        let mut a = playing();
+        long_hold(&mut a, 61_000);
+        assert!(a.quit);
+    }
+
+    #[test]
+    fn no_commands_while_rate_limited() {
+        let mut a = playing();
+        turn(&mut a, 2, 1_000);
+        a.tick(5_000);
+        let poll = a.out.pop().unwrap();
+        // A command answered 429: the controls stay, but nothing goes out.
+        click(&mut a, 5_100);
+        let next = a.out.pop().unwrap();
+        a.reply(Reply { id: next.id, outcome: Outcome::RateLimited { retry_after_ms: 20_000 } }, 5_200);
+        a.reply(Reply { id: poll.id, outcome: Outcome::Player(Some(track_playback(true, 15_000))) }, 5_300);
+        click(&mut a, 6_000);
+        a.tick(6_000);
+        assert!(sent(&mut a).is_empty());
     }
 }
