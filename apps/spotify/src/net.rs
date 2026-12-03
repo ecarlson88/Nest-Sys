@@ -1,6 +1,8 @@
 //! The messages between the app and its network thread. The thread (M3)
 //! turns each `Sent` into one Web API request and answers every one with
-//! exactly one `Reply` of the same id, within its time limits.
+//! exactly one `Reply` of the same id, within its time limits, carrying
+//! them out one at a time in id order: the app's rule that a poll sent
+//! before a command is not shown depends on it.
 
 use crate::player::Playback;
 

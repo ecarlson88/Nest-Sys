@@ -37,6 +37,16 @@ impl Throttle {
         }
     }
 
+    /// Keeps `percent` to send at the next `tick`, without sending now.
+    pub fn put(&mut self, percent: u8) {
+        self.waiting = Some(percent);
+    }
+
+    /// Whether a value is set but not sent yet.
+    pub fn is_waiting(&self) -> bool {
+        self.waiting.is_some()
+    }
+
     /// Drops a waiting value (volume mode left because the device changed).
     pub fn clear(&mut self) {
         self.waiting = None;
@@ -78,6 +88,15 @@ mod tests {
         t.set(40, 0);
         assert_eq!(t.set(40, 300), None);
         assert_eq!(t.tick(600), None);
+    }
+
+    #[test]
+    fn put_waits_for_tick() {
+        let mut t = Throttle::default();
+        t.put(40);
+        assert!(t.is_waiting());
+        assert_eq!(t.tick(0), Some(40));
+        assert!(!t.is_waiting());
     }
 
     #[test]

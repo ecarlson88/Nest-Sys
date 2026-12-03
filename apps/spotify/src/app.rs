@@ -110,6 +110,11 @@ pub struct App {
     poll_id: Option<u64>,
     /// The latest command's id: polls sent before it are not shown.
     command_id: u64,
+    /// The latest volume command's id.
+    volume_id: u64,
+    /// The track whose end the poller was last told of: told once a track,
+    /// so a device stuck just short of the end is not polled every second.
+    track_end_for: Option<String>,
     /// After SignInExpired, nothing is sent.
     stopped: bool,
     /// The last input of any kind.
@@ -140,6 +145,8 @@ impl App {
             next_id: 1,
             poll_id: None,
             command_id: 0,
+            volume_id: 0,
+            track_end_for: None,
             stopped: false,
             touched_ms: now_ms,
         }
@@ -263,7 +270,9 @@ impl App {
                 if to as i32 != want {
                     self.sounds.push(Sound::End);
                 }
-                if let Some(v) = self.throttle.set(to, now_ms) {
+                if self.poller.held(now_ms) {
+                    self.throttle.put(to);
+                } else if let Some(v) = self.throttle.set(to, now_ms) {
                     self.command(Request::Volume(v), now_ms);
                 }
             }
@@ -273,6 +282,9 @@ impl App {
 
     fn click(&mut self, now_ms: u64) {
         match self.screen() {
+            Screen::Playing { focus } if focus != Control::Volume && self.poller.held(now_ms) => {
+                self.sounds.push(Sound::End);
+            }
             Screen::Playing { focus } => match focus {
                 Control::PlayPause => {
                     let received_ms = self.received_ms;
@@ -291,6 +303,8 @@ impl App {
             Screen::Volume => {
                 self.mode = Mode::Controls;
                 self.focus = Control::Volume;
+                // Volume's Done did not poll while the ring turned: once now.
+                self.poller.soon();
             }
             Screen::Menu { at } => {
                 self.menu = None;
@@ -329,8 +343,21 @@ impl App {
                 if was_poll && reply.id < self.command_id {
                     return;
                 }
+                let mut playback = playback;
                 let has_track = playback.as_ref().is_some_and(|p| p.track.is_some());
-                self.poller.track_ends_at(playback.as_ref().and_then(|p| p.ends_at(now_ms)));
+                let track_id = playback.as_ref().and_then(|p| p.track.as_ref()).map(|t| t.id.clone());
+                if track_id != self.track_end_for {
+                    self.poller.track_ends_at(playback.as_ref().and_then(|p| p.ends_at(now_ms)));
+                    self.track_end_for = track_id;
+                }
+                // While the ring sets the volume, the user's level stands:
+                // Spotify's answer lags behind it.
+                let local = self.current.as_ref().and_then(|p| p.device.volume_percent);
+                if self.mode == Mode::Volume || self.throttle.is_waiting() {
+                    if let Some(p) = playback.as_mut() {
+                        p.device.volume_percent = local.or(p.device.volume_percent);
+                    }
+                }
                 let volume = has_track && playback.as_ref().is_some_and(|p| p.device.supports_volume);
                 if !volume && (self.mode == Mode::Volume || self.focus == Control::Volume) {
                     if self.mode == Mode::Volume {
@@ -343,6 +370,7 @@ impl App {
                 self.received_ms = now_ms;
                 self.status = if has_track { Status::Playing } else { Status::Idle };
             }
+            Outcome::Done if reply.id == self.volume_id && self.mode == Mode::Volume => {}
             Outcome::Done => self.poller.soon(),
             Outcome::Failed(p) => self.status = Status::Problem(p),
             Outcome::RateLimited { retry_after_ms } => {
@@ -362,8 +390,10 @@ impl App {
         if self.menu.is_some() && now_ms.saturating_sub(self.touched_ms) >= MENU_CLOSE_MS {
             self.menu = None;
         }
-        if let Some(v) = self.throttle.tick(now_ms) {
-            self.command(Request::Volume(v), now_ms);
+        if !self.poller.held(now_ms) {
+            if let Some(v) = self.throttle.tick(now_ms) {
+                self.command(Request::Volume(v), now_ms);
+            }
         }
         if self.signed_in && !self.stopped && self.poller.due(now_ms, screen_on) {
             self.send(Request::Poll, now_ms);
@@ -378,6 +408,9 @@ impl App {
             self.poller.started(now_ms);
         } else {
             self.command_id = id;
+            if matches!(request, Request::Volume(_)) {
+                self.volume_id = id;
+            }
         }
         self.out.push(Sent { id, request });
     }
@@ -762,19 +795,92 @@ mod input_tests {
         assert!(a.quit);
     }
 
+    /// Answers the newest request out with `outcome`.
+    fn answer_last(a: &mut App, now_ms: u64, outcome: Outcome) {
+        let sent = a.out.pop().expect("a request went out");
+        a.reply(Reply { id: sent.id, outcome }, now_ms);
+    }
+
     #[test]
-    fn no_commands_while_rate_limited() {
+    fn a_click_while_held_changes_nothing() {
         let mut a = playing();
-        turn(&mut a, 2, 1_000);
         a.tick(5_000);
-        let poll = a.out.pop().unwrap();
-        // A command answered 429: the controls stay, but nothing goes out.
-        click(&mut a, 5_100);
-        let next = a.out.pop().unwrap();
-        a.reply(Reply { id: next.id, outcome: Outcome::RateLimited { retry_after_ms: 20_000 } }, 5_200);
-        a.reply(Reply { id: poll.id, outcome: Outcome::Player(Some(track_playback(true, 15_000))) }, 5_300);
+        let poll_before = a.out.pop().unwrap();
+        turn(&mut a, 2, 5_000);
+        click(&mut a, 5_000);
+        answer_last(&mut a, 5_100, Outcome::RateLimited { retry_after_ms: 20_000 });
+        // A poll that left after the command: send it by hand, as a
+        // network thread running requests side by side might answer it.
+        a.reply(Reply { id: poll_before.id, outcome: Outcome::Player(Some(track_playback(true, 15_000))) }, 5_200);
+        a.send(Request::Poll, 5_200);
+        answer_last(&mut a, 5_300, Outcome::Player(Some(track_playback(true, 15_300))));
+        assert!(matches!(a.screen(), Screen::Playing { .. }), "the controls are back");
+        turn(&mut a, -2, 6_000);
         click(&mut a, 6_000);
+        assert!(a.playback().unwrap().is_playing, "nothing changes on screen");
         a.tick(6_000);
-        assert!(sent(&mut a).is_empty());
+        assert!(sent(&mut a).is_empty(), "and nothing is sent");
+    }
+
+    #[test]
+    fn volume_waits_out_a_hold() {
+        let mut a = playing();
+        turn(&mut a, -4, 0);
+        click(&mut a, 0);
+        turn(&mut a, 1, 0);
+        turn(&mut a, 2, 100);
+        answer_last(&mut a, 120, Outcome::RateLimited { retry_after_ms: 20_000 });
+        a.tick(1_000);
+        a.tick(19_000);
+        assert!(sent(&mut a).is_empty(), "nothing while held");
+        a.tick(20_120);
+        assert!(sent(&mut a).contains(&Request::Volume(43)), "the last value goes once the hold ends");
+    }
+
+    #[test]
+    fn a_poll_during_a_turn_keeps_the_users_volume() {
+        let mut a = playing();
+        turn(&mut a, -4, 0);
+        click(&mut a, 0);
+        turn(&mut a, 3, 0);
+        assert_eq!(sent(&mut a), [Request::Volume(43)]);
+        // Spotify's poll lags behind the turn.
+        a.send(Request::Poll, 100);
+        turn(&mut a, 2, 100);
+        let mut lagging = track_playback(true, 10_100);
+        lagging.device.volume_percent = Some(43);
+        answer_last(&mut a, 120, Outcome::Player(Some(lagging)));
+        turn(&mut a, 1, 130);
+        assert_eq!(a.playback().unwrap().device.volume_percent, Some(46));
+        a.tick(250);
+        assert_eq!(sent(&mut a), [Request::Volume(46)]);
+    }
+
+    #[test]
+    fn volume_done_does_not_poll_while_turning() {
+        let mut a = playing();
+        turn(&mut a, -4, 0);
+        click(&mut a, 0);
+        turn(&mut a, 3, 0);
+        answer_last(&mut a, 50, Outcome::Done);
+        a.tick(60);
+        assert!(sent(&mut a).is_empty(), "no poll on every volume step");
+        click(&mut a, 1_000);
+        a.tick(1_000);
+        assert_eq!(sent(&mut a), [Request::Poll], "one poll once volume mode is left");
+    }
+
+    #[test]
+    fn a_stalled_track_end_does_not_poll_every_second() {
+        let mut a = App::new(true, Some(600_000), 0);
+        let mut polls = 0;
+        for now in (0..30_000).step_by(100) {
+            a.tick(now);
+            if let Some(s) = a.out.pop() {
+                polls += 1;
+                a.reply(Reply { id: s.id, outcome: Outcome::Player(Some(track_playback(true, 199_900))) }, now);
+            }
+        }
+        assert!(polls <= 8, "{polls} polls in 30 s");
     }
 }
