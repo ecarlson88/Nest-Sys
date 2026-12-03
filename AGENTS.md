@@ -7,22 +7,18 @@ Nest-Sys is an app launcher and control surface apps for the Nest Learning Therm
 - `crates/launcher`: the program that runs at boot in place of nlclient: the list of apps, Settings and Info, running one app at a time. `src/package/` is the `.nestapp` format (read, pack, sign, install); `src/bin/` holds `nest-launcher` (the unit), `nest-app` (packs, signs and installs apps from a computer over SSH) and `launcher-sim` (the browser simulator). `rootfs/` and the `*-unit.sh` scripts put it on a unit and take it off; `tests/boot/` tests them.
 - `crates/nest-ui`: what apps share: the screen, ring, click, backlight, piezo, fonts and look, and the browser simulator (`src/sim.rs`). `examples/hello.rs` is a whole app in one file.
 - `tools/launcher/`: the launcher's design and findings: `APPS.md` (the guide to writing an app, read it before writing one), `BOOT.md`, `HARDWARE.md`, `PACKAGES.md`, and the plans they came from.
-- Each app is a crate `crates/<id>` with notes in `tools/<id>/`, on its own branch (below).
+- `apps/<id>/`: one folder per app, named after its id: its crate (`Cargo.toml`, `src/`, `tests/`; an app of several crates keeps each in a subfolder), `package/` (`app.json` and `icon.png`, for `nest-app pack`) and its notes (`README.md`, and `DESIGN.md` and `PLAN.md` when there are some). An app not started yet is an issue titled `app: ...` until its first code lands.
 - `docs/`: the website, plain HTML served by GitHub Pages from `docs/` on `main` at `https://ecarlson88.github.io/Nest-Sys/`.
 
 Generated outputs belong in ignored `build/`, `target/`, `dist/`, or `.work/` directories.
 
 ## Branches
 
-```text
-main                        launcher, nest-ui, boot, docs (shared)
-└─ feature/app-<id>         one per app: crates/<id>, tools/<id>
-```
+Everything, apps included, is on `main`. Work happens on short-lived branches, `feature/<short-name>` or `bugfix/<short-name>`, one pull request each, rebased on `main` and squash-merged.
 
-- An app's branch is `feature/app-<id>`, named after the app's id (`feature/app-qsys`, `feature/app-pomodoro`).
-- Shared code (`crates/launcher`, `crates/nest-ui`, `tools/launcher`, `docs/`) changes only on `main`, by pull request. An app that needs something of it has it made there first.
-- App branches are shared and never force-pushed: they take `main` with `git merge origin/main`. A short-lived branch for one pull request is rebased instead (below).
-- An app's branch touches only its own folders, and `Cargo.toml` and `Cargo.lock` for its crate.
+- An app joins `main` once it builds and its tests and clippy pass, not once it is finished; its README and the README's status table say how far along it is.
+- A change to shared code (`crates/launcher`, `crates/nest-ui`) comes with the changes it needs in every app, in the same pull request.
+- An app's pull request touches only its own folder, and `Cargo.toml` and `Cargo.lock` for its crate.
 
 ## Build, Test, and Development Commands
 
@@ -75,7 +71,7 @@ Never `WIP`, `fix`, or bare verbs without a subsystem prefix.
 Body is optional — omit it for self-explanatory changes. When present, wrap at 72 columns, at most three lines: why the change is needed and any non-obvious choice.
 
 - One logical change per commit, and every commit builds and passes its tests on its own. Fold review fixes into the commit that owns the lines instead of adding fixup commits; without an interactive terminal: `git commit --fixup=<sha>`, then `GIT_SEQUENCE_EDITOR=true GIT_EDITOR=true git rebase -i --autosquash origin/main`.
-- Update a short-lived branch with `git rebase origin/main`; an app's shared branch merges `origin/main` instead (Branches, above).
+- Update a branch with `git rebase origin/main`, never by merging `main` into it.
 - Stage explicit paths (`git add <file>`) rather than `git add -A` or `commit -a`, which pick up stray files. Before pushing, review `git show --stat origin/main..HEAD`.
 
 ## Pull requests

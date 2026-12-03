@@ -166,9 +166,10 @@ Rust, with the ARM target:
 rustup target add armv7-unknown-linux-musleabihf
 ```
 
-A new app in this repository is a crate in `crates/` (add it to `members` in
-`Cargo.toml`) depending on `nest-ui = { path = "../nest-ui" }`. From another
-repository, depend on it by git:
+A new app in this repository is a folder `apps/<id>/` holding its crate
+(add it to `members` in `Cargo.toml`), depending on
+`nest-ui = { path = "../../crates/nest-ui" }`; "Where apps live" below has
+the rest. From another repository, depend on it by git:
 
 ```toml
 nest-ui = { git = "https://github.com/ecarlson88/Nest-Sys", branch = "main" }
@@ -358,33 +359,31 @@ launcher.
 - [ ] Its tests pass on the PC and on the unit; fmt and clippy clean;
       `pre-commit run` on the files changed.
 
-## Branches
+## Where apps live
+
+Every app is on `main`, in a folder of its own:
 
 ```text
-main                        launcher, nest-ui, boot, this guide (shared)
-├─ feature/app-qsys         crates/qsys, crates/surface, tools/qsys
-├─ feature/app-openavc      tools/openavc, and its crate
-├─ feature/app-crestron     tools/crestron, and its crate
-├─ feature/app-extron       tools/extron, and its crate
-├─ feature/app-pomodoro     crates/pomodoro, tools/pomodoro
-└─ feature/app-macropad     tools/macropad
+crates/launcher, crates/nest-ui, tools/launcher    shared
+apps/<id>/                 one folder per app, named after its id
+    Cargo.toml, src/, tests/    its crate; an app of several crates
+                                keeps each in a subfolder
+    package/                    app.json and icon.png, for nest-app pack
+    README.md                   what it is and how to use it; DESIGN.md
+                                and PLAN.md beside it when there are some
 ```
 
-- **An app's branch is `feature/app-<id>`**, named after the app's id.
-- **Shared code changes on `main` only:** `crates/launcher`,
-  `crates/nest-ui`, `tools/launcher`, by pull request. An app that needs
-  something of them has it made there first.
-- **It flows down, never up:** an app's branch takes it with
-  `git merge origin/main`, and is never merged into it. (Merged rather
-  than rebased, as the branches are shared and nothing is force-pushed.)
-- **An app's branch touches its own folders**, and `Cargo.toml` and
+- **Work happens on short-lived branches**, one pull request each, rebased
+  on `main` and squash-merged (`AGENTS.md`). There are no long-lived app
+  branches.
+- **An app joins `main` once it builds and its tests and clippy pass**, not
+  once it is finished. Its README and the status table in the repository's
+  README say how far along it is.
+- **A change to shared code** (`crates/launcher`, `crates/nest-ui`) goes
+  with the changes it needs in every app, in the same pull request, so CI
+  builds and tests them together.
+- **An app's pull request touches its own folder**, and `Cargo.toml` and
   `Cargo.lock` for its crate. A conflict in `Cargo.lock`: take either side
   and run `cargo check`.
-- Do not change `main` from an app's branch by deleting the app: merged
-  back, that deletes it there too.
-
-## Other apps planned
-
-OpenAVC, Crestron and Extron have a branch each, with notes in
-`tools/<name>/HANDOFF.md`. Their ids on the spare are `openavc`, `crestron` and
-`extron`, listed as "Not installed" until their programs exist.
+- **An app not started yet** is an issue titled `app: ...`, with its notes,
+  until its first code lands.
