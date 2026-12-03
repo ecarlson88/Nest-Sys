@@ -1,0 +1,6 @@
+# One Rust for everyone and CI, so clippy's lints are the same everywhere.
+# Raise it deliberately, fixing any new lints in the same change.
+[toolchain]
+channel = "1.97.0"
+components = ["clippy", "rustfmt"]
+targets = ["armv7-unknown-linux-musleabihf"]
