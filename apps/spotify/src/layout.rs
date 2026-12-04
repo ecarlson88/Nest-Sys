@@ -1,0 +1,80 @@
+//! Where things go on the face: the approved mockup's positions, and the
+//! rows of text fitted to the round edge. Face pixels, 480 across.
+
+use crate::app::Control;
+use nest_ui::canvas::{Fonts, Weight};
+
+/// Spotify's green: the progress and volume rings and the selection.
+pub const GREEN: u32 = 0x1ed760;
+
+pub const ARTIST_Y: f32 = 88.0;
+pub const ARTIST_SIZE: f32 = 24.0;
+pub const TRACK_Y: f32 = 126.0;
+pub const TRACK_SIZE: f32 = 30.0;
+/// Kept clear between a row's text and the round edge, on each side.
+pub const ROW_MARGIN: f32 = 20.0;
+
+pub const ART_CENTRE: (f32, f32) = (240.0, 252.0);
+pub const ART_R: f32 = 92.0;
+pub const RING_R: f32 = 93.0;
+pub const RING_W: f32 = 10.0;
+
+/// The controls' icons are this tall; a selected one is ringed this wide.
+pub const ICON: f32 = 28.0;
+pub const SELECT_R: f32 = 30.0;
+
+/// The circle's chord at height y, less `margin` on each side (0 outside).
+pub fn chord(y: f32, margin: f32) -> f32 {
+    let (c, dy) = (240.0, y - 240.0);
+    let half = (c * c - dy * dy).max(0.0).sqrt();
+    (2.0 * (half - margin)).max(0.0)
+}
+
+/// Where a control's icon is centred.
+pub fn control_at(c: Control) -> (f32, f32) {
+    match c {
+        Control::Previous => (162.0, 392.0),
+        Control::PlayPause => (240.0, 410.0),
+        Control::Next => (318.0, 392.0),
+        Control::Volume => (82.0, 252.0),
+    }
+}
+
+/// A row's text as it fits its chord, cut short with "…" if need be.
+pub fn fit_row(fonts: &Fonts, text: &str, y: f32, size: f32, w: Weight) -> String {
+    fonts.fit(text, size, w, chord(y, ROW_MARGIN))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chord_is_widest_in_the_middle() {
+        assert_eq!(chord(240.0, 0.0), 480.0);
+        let expect = 2.0 * (240.0f32 * 240.0 - 152.0 * 152.0).sqrt() - 40.0;
+        assert!((chord(88.0, 20.0) - expect).abs() < 0.01);
+        assert_eq!(chord(-5.0, 0.0), 0.0);
+        assert_eq!(chord(2.0, 40.0), 0.0, "never negative");
+    }
+
+    #[test]
+    fn controls_sit_where_the_mockup_has_them() {
+        assert_eq!(control_at(Control::Previous), (162.0, 392.0));
+        assert_eq!(control_at(Control::PlayPause), (240.0, 410.0));
+        assert_eq!(control_at(Control::Next), (318.0, 392.0));
+        assert_eq!(control_at(Control::Volume), (82.0, 252.0));
+    }
+
+    #[test]
+    fn long_names_stay_inside_the_circle() {
+        let fonts = Fonts::new();
+        let long = "Time ".repeat(40);
+        let fitted = fit_row(&fonts, &long, TRACK_Y, TRACK_SIZE, Weight::Bold);
+        assert!(fitted.ends_with('…'));
+        assert!(fonts.width(&fitted, TRACK_SIZE, Weight::Bold) <= chord(TRACK_Y, ROW_MARGIN));
+        assert_eq!(fit_row(&fonts, "", TRACK_Y, TRACK_SIZE, Weight::Bold), "");
+        assert_eq!(fit_row(&fonts, "Khruangbin", ARTIST_Y, ARTIST_SIZE, Weight::Regular), "Khruangbin");
+        assert_eq!(fit_row(&fonts, "東京事変", TRACK_Y, TRACK_SIZE, Weight::Bold), "東京事変");
+    }
+}
