@@ -1,0 +1,276 @@
+//! The Spotify app (apps/spotify/DESIGN.md). In a browser:
+//!
+//!     cargo run -p spotify
+//!
+//! then open http://127.0.0.1:8480. Until the network thread comes (M3), the
+//! simulator answers every request itself with one made-up track, and on the
+//! unit the app shows its setup screen. On a unit, the launcher runs it.
+
+use nest_ui::canvas::{Canvas, FACE};
+use nest_ui::input::{Button, Event, Input};
+use spotify::app::{App, Light};
+use spotify::net::{Outcome, Reply, Request, Sent};
+use spotify::player::{Device, Playback, Track};
+use spotify::{draw, screen_off};
+
+/// The ring, the click and time made into events for the app.
+struct Front {
+    app: App,
+    button: Button,
+}
+
+impl Front {
+    /// One round; true if there was input.
+    fn step(&mut self, inputs: Vec<Input>, now_ms: u64) -> bool {
+        let mut events = Vec::new();
+        for input in inputs {
+            match input {
+                Input::Turn(n) => events.push(Event::Turn(n)),
+                Input::Down => events.extend(self.button.down(now_ms)),
+                Input::Up => events.extend(self.button.up(now_ms)),
+            }
+        }
+        // Holds come with time, not with an input.
+        events.extend(self.button.tick(now_ms));
+        let any = !events.is_empty();
+        for ev in events {
+            self.app.handle(ev, now_ms);
+        }
+        self.app.tick(now_ms);
+        any
+    }
+}
+
+/// Answers requests as Spotify would, with one track, after a short delay.
+struct Canned {
+    playback: Playback,
+    /// When `playback` was true.
+    at_ms: u64,
+    waiting: Vec<(u64, Sent)>,
+}
+
+/// How long a canned reply takes.
+const CANNED_MS: u64 = 300;
+
+impl Canned {
+    fn new() -> Canned {
+        let track = Track {
+            id: "canned".into(),
+            name: "Time (You and I)".into(),
+            artists: "Khruangbin".into(),
+            art_url: None,
+            duration_ms: 240_000,
+        };
+        let device = Device { supports_volume: true, volume_percent: Some(40) };
+        Canned {
+            playback: Playback { track: Some(track), device, is_playing: true, progress_ms: 0 },
+            at_ms: 0,
+            waiting: Vec::new(),
+        }
+    }
+
+    fn take(&mut self, sent: impl IntoIterator<Item = Sent>, now_ms: u64) {
+        self.waiting.extend(sent.into_iter().map(|s| (now_ms + CANNED_MS, s)));
+    }
+
+    /// The replies due by `now_ms`.
+    fn replies(&mut self, now_ms: u64) -> Vec<Reply> {
+        let (due, later): (Vec<_>, Vec<_>) = self.waiting.drain(..).partition(|(at, _)| *at <= now_ms);
+        self.waiting = later;
+        due.into_iter().map(|(_, sent)| Reply { id: sent.id, outcome: self.answer(sent.request, now_ms) }).collect()
+    }
+
+    fn answer(&mut self, request: Request, now_ms: u64) -> Outcome {
+        let p = &mut self.playback;
+        p.progress_ms = p.progress_at(self.at_ms, now_ms);
+        if p.ends_at(now_ms).is_none() && p.is_playing {
+            p.progress_ms = 0;
+        }
+        self.at_ms = now_ms;
+        match request {
+            Request::Poll => return Outcome::Player(Some(p.clone())),
+            Request::Play => p.is_playing = true,
+            Request::Pause => p.is_playing = false,
+            Request::Next | Request::Previous => p.progress_ms = 0,
+            Request::Volume(v) => p.device.volume_percent = Some(v),
+        }
+        Outcome::Done
+    }
+}
+
+/// The app run the same way in a browser and on a unit; `answer` stands in
+/// for the network thread.
+struct Runner {
+    front: Front,
+    canvas: Canvas,
+    /// What was last drawn, to draw only when it changes.
+    last: Option<(String, String, bool)>,
+}
+
+impl Runner {
+    fn new(app: App) -> Runner {
+        Runner { front: Front { app, button: Button::default() }, canvas: Canvas::new(FACE), last: None }
+    }
+
+    /// One round: true if the screen needs showing again.
+    fn round(&mut self, inputs: Vec<Input>, replies: Vec<Reply>, now_ms: u64) -> bool {
+        for reply in replies {
+            self.front.app.reply(reply, now_ms);
+        }
+        self.front.step(inputs, now_ms);
+        let app = &self.front.app;
+        if app.light(now_ms) == Light::Off {
+            return false;
+        }
+        let (title, detail) = draw::words(app, now_ms);
+        let now = (title, detail, app.held_ms.is_some());
+        let draw = self.last.as_ref() != Some(&now) || app.held_ms.is_some();
+        if draw {
+            draw::draw(app, &mut self.canvas, now_ms);
+        }
+        self.last = Some(now);
+        draw
+    }
+
+    fn wait_ms(&self) -> u64 {
+        if self.front.app.held_ms.is_some() {
+            8
+        } else {
+            30
+        }
+    }
+}
+
+/// In a browser, on any computer.
+fn simulate() -> std::io::Result<()> {
+    let mut server = nest_ui::sim::Server::bind("127.0.0.1:8480")?;
+    println!("open http://127.0.0.1:8480");
+    let start = std::time::Instant::now();
+    let mut run = Runner::new(App::new(true, Some(screen_off::DEFAULT_MS), 0));
+    let mut canned = Canned::new();
+    let mut light = None;
+    while !run.front.app.quit {
+        let now = start.elapsed().as_millis() as u64;
+        let replies = canned.replies(now);
+        if run.round(server.poll(), replies, now) {
+            server.show(&run.canvas);
+        }
+        canned.take(run.front.app.out.drain(..), now);
+        run.front.app.sounds.clear();
+        let l = run.front.app.light(now);
+        if light != Some(l) {
+            println!("light: {l:?}");
+            light = Some(l);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(run.wait_ms()));
+    }
+    Ok(())
+}
+
+/// On the unit's own display, ring, backlight and piezo.
+#[cfg(target_os = "linux")]
+fn unit(dir: std::path::PathBuf) -> std::io::Result<()> {
+    use nest_ui::device::{stop_flag, Backlight, Beeper, Console, Framebuffer, Inputs, Tones};
+    use std::path::Path;
+    use std::sync::atomic::Ordering;
+
+    // SIGTERM: the launcher is stopping; it waits 3 s.
+    let stop = stop_flag();
+    let mut backlight = Backlight::open();
+    let normal = launcher_level().unwrap_or(0.7);
+    let mut fb = Framebuffer::open(Path::new("/dev/fb0"))?;
+    let _console = Console::graphics();
+    let mut inputs = Inputs::open(Path::new("/dev/input"))?;
+    let (beeper, tones) = (Beeper::open(), Tones::default());
+    let start = std::time::Instant::now();
+    // Not signed in until M4: the setup screen, and nothing sent.
+    let mut run = Runner::new(App::new(false, screen_off::load(&screen_off::path(&dir)), 0));
+    eprintln!("spotify: started");
+    let mut light = None;
+    let mut replies = Vec::new();
+    while !run.front.app.quit && !stop.load(Ordering::SeqCst) {
+        let got = inputs.wait(run.wait_ms() as i32);
+        let now = start.elapsed().as_millis() as u64;
+        if run.round(got, std::mem::take(&mut replies), now) {
+            fb.show(&run.canvas);
+        }
+        // No network thread yet: every request fails as if offline.
+        replies.extend(
+            run.front
+                .app
+                .out
+                .drain(..)
+                .map(|s| Reply { id: s.id, outcome: Outcome::Failed(spotify::net::Problem::Offline) }),
+        );
+        let l = run.front.app.light(now);
+        if light != Some(l) {
+            if let Some(b) = &mut backlight {
+                b.set(if l == Light::On { normal } else { 0.0 });
+            }
+            light = Some(l);
+        }
+        if let Some(b) = &beeper {
+            for sound in run.front.app.sounds.drain(..) {
+                if let Some(tone) = tones.of(sound) {
+                    b.play(tone);
+                }
+            }
+        }
+    }
+    eprintln!("spotify: stopping");
+    // What is shown stays until the launcher draws over it.
+    fb.keep_shown();
+    Ok(())
+}
+
+/// The backlight's level as the launcher left it, as a fraction of full.
+#[cfg(target_os = "linux")]
+fn launcher_level() -> Option<f32> {
+    let dir = std::fs::read_dir("/sys/class/backlight").ok()?.flatten().map(|e| e.path()).min()?;
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).ok()?.trim().parse::<f32>().ok();
+    let (now, max) = (read("brightness")?, read("max_brightness")?);
+    (max > 0.0 && now > 0.0).then(|| (now / max).min(1.0))
+}
+
+fn main() -> std::io::Result<()> {
+    // The launcher says where the app's folder is; only it does.
+    #[cfg(target_os = "linux")]
+    if let Some(dir) = std::env::var_os("NEST_APP_DIR") {
+        return unit(std::path::PathBuf::from(dir));
+    }
+    simulate()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use spotify::app::Screen;
+
+    /// Runs the app against the canned answers from `from_ms` to `to_ms`.
+    fn run_canned(run: &mut Runner, canned: &mut Canned, inputs: &[(u64, Input)], to_ms: u64) {
+        for now in (0..=to_ms).step_by(10) {
+            let got: Vec<Input> = inputs.iter().filter(|(at, _)| *at == now).map(|(_, i)| *i).collect();
+            let replies = canned.replies(now);
+            run.round(got, replies, now);
+            canned.take(run.front.app.out.drain(..), now);
+        }
+    }
+
+    #[test]
+    fn the_simulator_reaches_playing_and_a_click_pauses() {
+        let mut run = Runner::new(App::new(true, Some(60_000), 0));
+        let mut canned = Canned::new();
+        run_canned(&mut run, &mut canned, &[(1_000, Input::Down), (1_050, Input::Up)], 2_000);
+        assert!(matches!(run.front.app.screen(), Screen::Playing { .. }));
+        assert!(!run.front.app.playback().unwrap().is_playing);
+        assert!(!canned.playback.is_playing, "the pause reached the canned player");
+    }
+
+    #[test]
+    fn a_long_hold_quits() {
+        let mut run = Runner::new(App::new(false, Some(60_000), 0));
+        let mut canned = Canned::new();
+        run_canned(&mut run, &mut canned, &[(0, Input::Down)], 3_100);
+        assert!(run.front.app.quit);
+    }
+}
