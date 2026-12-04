@@ -4,6 +4,7 @@
 pub mod api;
 pub mod app;
 pub mod art;
+pub mod credentials;
 pub mod draw;
 pub mod layout;
 pub mod net;
