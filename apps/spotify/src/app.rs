@@ -7,6 +7,7 @@ use crate::net::{Outcome, Problem, Reply, Request, Sent};
 use crate::player::Playback;
 use crate::poll::Poller;
 use crate::volume::Throttle;
+use nest_ui::canvas::Image;
 use nest_ui::input::{Event, ListGear};
 use nest_ui::Sound;
 
@@ -115,6 +116,12 @@ pub struct App {
     /// The track whose end the poller was last told of: told once a track,
     /// so a device stuck just short of the end is not polled every second.
     track_end_for: Option<String>,
+    /// The art held, with its URL.
+    art: Option<(String, Image)>,
+    /// The art request in flight: its id and URL.
+    art_asked: Option<(u64, String)>,
+    /// The last URL whose art could not be had: not asked for again.
+    art_failed: Option<String>,
     /// After SignInExpired, nothing is sent.
     stopped: bool,
     /// The last input of any kind.
@@ -147,6 +154,9 @@ impl App {
             command_id: 0,
             volume_id: 0,
             track_end_for: None,
+            art: None,
+            art_asked: None,
+            art_failed: None,
             stopped: false,
             touched_ms: now_ms,
         }
@@ -191,6 +201,16 @@ impl App {
         if self.light(now_ms) == Light::Off {
             return None;
         }
+        self.current.as_ref()?.track.as_ref()?.art_url.as_deref()
+    }
+
+    /// The art of the track on screen, once it has come.
+    pub fn art(&self) -> Option<&Image> {
+        let (url, image) = self.art.as_ref()?;
+        (Some(url.as_str()) == self.track_art_url()).then_some(image)
+    }
+
+    fn track_art_url(&self) -> Option<&str> {
         self.current.as_ref()?.track.as_ref()?.art_url.as_deref()
     }
 
@@ -377,6 +397,16 @@ impl App {
                 self.status = Status::Problem(Problem::RateLimited);
                 self.poller.hold(now_ms, retry_after_ms);
             }
+            Outcome::Art(image) => {
+                let Some((_, url)) = self.art_asked.take_if(|(id, _)| *id == reply.id) else { return };
+                if Some(url.as_str()) != self.track_art_url() {
+                    return;
+                }
+                match image {
+                    Some(image) => self.art = Some((url, image)),
+                    None => self.art_failed = Some(url),
+                }
+            }
             Outcome::SignInExpired => {
                 self.status = Status::SignInExpired;
                 self.stopped = true;
@@ -398,19 +428,30 @@ impl App {
         if self.signed_in && !self.stopped && self.poller.due(now_ms, screen_on) {
             self.send(Request::Poll, now_ms);
         }
+        if let Some(url) = self.art_wanted(now_ms) {
+            let held = self.art.as_ref().is_some_and(|(u, _)| u == url);
+            let failed = self.art_failed.as_deref() == Some(url);
+            if !held && !failed && self.art_asked.is_none() && !self.stopped && !self.poller.held(now_ms) {
+                let url = url.to_owned();
+                self.send(Request::Art(url), now_ms);
+            }
+        }
     }
 
     fn send(&mut self, request: Request, now_ms: u64) {
         let id = self.next_id;
         self.next_id += 1;
-        if request == Request::Poll {
-            self.poll_id = Some(id);
-            self.poller.started(now_ms);
-        } else {
-            self.command_id = id;
-            if matches!(request, Request::Volume(_)) {
+        match &request {
+            Request::Poll => {
+                self.poll_id = Some(id);
+                self.poller.started(now_ms);
+            }
+            Request::Art(url) => self.art_asked = Some((id, url.clone())),
+            Request::Volume(_) => {
+                self.command_id = id;
                 self.volume_id = id;
             }
+            _ => self.command_id = id,
         }
         self.out.push(Sent { id, request });
     }
@@ -436,6 +477,7 @@ mod tests {
     /// Ticks at `now_ms` and answers the poll it sends with `outcome`.
     pub(super) fn poll_answer(a: &mut App, now_ms: u64, outcome: Outcome) {
         a.tick(now_ms);
+        drop_art(a);
         let sent = a.out.pop().expect("a poll went out");
         assert_eq!(sent.request, Request::Poll);
         a.reply(Reply { id: sent.id, outcome }, now_ms);
@@ -448,9 +490,17 @@ mod tests {
         a
     }
 
-    /// Every request sent by ticks from `from_ms` to `to_ms`, a second apart.
+    /// Sets art requests aside (they have their own tests, in art_tests);
+    /// one left unanswered asks for nothing more.
+    pub(super) fn drop_art(a: &mut App) {
+        a.out.retain(|s| !matches!(s.request, Request::Art(_)));
+    }
+
+    /// Every request but art sent by ticks from `from_ms` to `to_ms`, a
+    /// second apart.
     fn sent_between(a: &mut App, from_ms: u64, to_ms: u64) -> Vec<Request> {
         (from_ms..to_ms).step_by(1_000).for_each(|ms| a.tick(ms));
+        drop_art(a);
         a.out.drain(..).map(|s| s.request).collect()
     }
 
@@ -521,6 +571,7 @@ mod tests {
     fn stale_poll_does_not_undo_a_click() {
         let mut a = playing();
         a.tick(5_000);
+        drop_art(&mut a);
         let poll = a.out.pop().unwrap();
         // The user pauses while that poll is out.
         a.current.as_mut().unwrap().is_playing = false;
@@ -587,6 +638,7 @@ mod input_tests {
     }
 
     fn sent(a: &mut App) -> Vec<Request> {
+        super::tests::drop_art(a);
         a.out.drain(..).map(|s| s.request).collect()
     }
 
@@ -805,7 +857,9 @@ mod input_tests {
     fn a_click_while_held_changes_nothing() {
         let mut a = playing();
         a.tick(5_000);
-        let poll_before = a.out.pop().unwrap();
+        let at = a.out.iter().position(|s| s.request == Request::Poll).unwrap();
+        let poll_before = a.out.remove(at);
+        a.out.clear();
         turn(&mut a, 2, 5_000);
         click(&mut a, 5_000);
         answer_last(&mut a, 5_100, Outcome::RateLimited { retry_after_ms: 20_000 });
@@ -882,5 +936,95 @@ mod input_tests {
             }
         }
         assert!(polls <= 8, "{polls} polls in 30 s");
+    }
+}
+
+#[cfg(test)]
+mod art_tests {
+    use super::tests::{playing, poll_answer, track_playback};
+    use super::*;
+
+    fn image() -> Image {
+        Image::from_rgba(1, 1, vec![1, 2, 3, 255]).unwrap()
+    }
+
+    fn art_requests(a: &mut App) -> Vec<(u64, String)> {
+        let (art, rest): (Vec<Sent>, Vec<Sent>) = a.out.drain(..).partition(|s| matches!(s.request, Request::Art(_)));
+        a.out = rest;
+        art.into_iter()
+            .map(|s| match s.request {
+                Request::Art(url) => (s.id, url),
+                _ => unreachable!(),
+            })
+            .collect()
+    }
+
+    fn with_art(url: &str, progress_ms: u64) -> Outcome {
+        let mut p = track_playback(true, progress_ms);
+        let t = p.track.as_mut().unwrap();
+        t.art_url = Some(url.into());
+        t.id = url.into();
+        Outcome::Player(Some(p))
+    }
+
+    #[test]
+    fn art_is_asked_for_once_per_track() {
+        let mut a = playing();
+        a.tick(100);
+        let asked = art_requests(&mut a);
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].1, "https://i.scdn.co/image/abc");
+        poll_answer(&mut a, 5_000, Outcome::Player(Some(track_playback(true, 15_000))));
+        a.tick(5_100);
+        assert!(art_requests(&mut a).is_empty(), "one in flight, and the same URL");
+    }
+
+    #[test]
+    fn art_reply_is_shown() {
+        let mut a = playing();
+        a.tick(100);
+        let (id, _) = art_requests(&mut a)[0].clone();
+        assert!(a.art().is_none());
+        a.reply(Reply { id, outcome: Outcome::Art(Some(image())) }, 200);
+        assert_eq!(a.art(), Some(&image()));
+        poll_answer(&mut a, 5_000, Outcome::Player(Some(track_playback(true, 15_000))));
+        a.tick(5_100);
+        assert!(art_requests(&mut a).is_empty(), "held art is not asked for again");
+    }
+
+    #[test]
+    fn late_art_for_an_old_track_is_dropped() {
+        let mut a = App::new(true, Some(60_000), 0);
+        poll_answer(&mut a, 0, with_art("A", 0));
+        a.tick(10);
+        let (id_a, _) = art_requests(&mut a)[0].clone();
+        poll_answer(&mut a, 5_000, with_art("B", 0));
+        a.reply(Reply { id: id_a, outcome: Outcome::Art(Some(image())) }, 5_100);
+        assert!(a.art().is_none(), "A's art is not B's");
+        a.tick(5_200);
+        assert_eq!(art_requests(&mut a)[0].1, "B");
+    }
+
+    #[test]
+    fn failed_art_is_not_asked_again_for_the_same_url() {
+        let mut a = playing();
+        a.tick(100);
+        let (id, _) = art_requests(&mut a)[0].clone();
+        a.reply(Reply { id, outcome: Outcome::Art(None) }, 200);
+        for t in (5_000..60_000).step_by(5_000) {
+            poll_answer(&mut a, t, Outcome::Player(Some(track_playback(true, t))));
+            a.tick(t + 10);
+            assert!(art_requests(&mut a).is_empty());
+        }
+    }
+
+    #[test]
+    fn no_art_is_asked_for_while_the_screen_is_off() {
+        let mut a = App::new(true, Some(60_000), 0);
+        a.tick(70_000);
+        let poll = a.out.pop().unwrap();
+        a.reply(Reply { id: poll.id, outcome: with_art("A", 0) }, 70_000);
+        a.tick(70_100);
+        assert!(art_requests(&mut a).is_empty());
     }
 }

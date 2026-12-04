@@ -5,8 +5,9 @@
 //! before a command is not shown depends on it.
 
 use crate::player::Playback;
+use nest_ui::canvas::Image;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
     /// `GET /v1/me/player`.
     Poll,
@@ -16,9 +17,11 @@ pub enum Request {
     Previous,
     /// Percent, 0 to 100.
     Volume(u8),
+    /// The album art at this URL, downloaded and decoded (`art::decode`).
+    Art(String),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sent {
     /// Rises from 1, so a later request has a larger id.
     pub id: u64,
@@ -55,6 +58,8 @@ pub enum Outcome {
     RateLimited {
         retry_after_ms: u64,
     },
+    /// An `Art` request's image; None when it could not be had.
+    Art(Option<Image>),
     /// The refresh token was refused: the user must sign in again.
     SignInExpired,
 }

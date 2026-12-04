@@ -93,6 +93,7 @@ impl Canned {
             Request::Pause => p.is_playing = false,
             Request::Next | Request::Previous => p.progress_ms = 0,
             Request::Volume(v) => p.device.volume_percent = Some(v),
+            Request::Art(_) => return Outcome::Art(None),
         }
         Outcome::Done
     }
