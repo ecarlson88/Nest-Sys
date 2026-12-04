@@ -53,6 +53,8 @@ jobs:
           for t in host app edits; do
             dash crates/launcher/tests/boot/$t.sh
           done
+      # The website's scripts: the Spotify sign-in relay.
+      - run: node --test docs/spotify/callback/relay.test.mjs
 
   unit:
     runs-on: ubuntu-latest
