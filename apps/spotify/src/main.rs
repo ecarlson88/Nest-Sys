@@ -217,14 +217,15 @@ fn unit(dir: std::path::PathBuf) -> std::io::Result<()> {
         if run.round(got, std::mem::take(&mut replies), now) {
             fb.show(&run.canvas);
         }
-        // No network thread yet: every request fails as if offline.
-        replies.extend(
-            run.front
-                .app
-                .out
-                .drain(..)
-                .map(|s| Reply { id: s.id, outcome: Outcome::Failed(spotify::net::Problem::Offline) }),
-        );
+        // No network thread yet: every request fails as if offline, and art
+        // as no art.
+        replies.extend(run.front.app.out.drain(..).map(|s| Reply {
+            id: s.id,
+            outcome: match s.request {
+                Request::Art(_) => Outcome::Art(None),
+                _ => Outcome::Failed(spotify::net::Problem::Offline),
+            },
+        }));
         let l = run.front.app.light(now);
         if light != Some(l) {
             if let Some(b) = &mut backlight {

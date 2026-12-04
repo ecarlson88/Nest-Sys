@@ -18,6 +18,8 @@ pub enum Request {
     /// Percent, 0 to 100.
     Volume(u8),
     /// The album art at this URL, downloaded and decoded (`art::decode`).
+    /// Answered with `Outcome::Art`, `Art(None)` for any failure; the app
+    /// also takes any other answer as no art, but a 429 as a 429.
     Art(String),
 }
 

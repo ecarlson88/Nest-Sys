@@ -353,6 +353,17 @@ impl App {
     }
 
     pub fn reply(&mut self, reply: Reply, now_ms: u64) {
+        // An art request answered with an error: no art for that URL, and
+        // not a problem for the whole screen. A 429 still holds everything,
+        // and a refused sign-in is the account's, so that goes on below.
+        if self.art_asked.as_ref().is_some_and(|(id, _)| *id == reply.id) && !matches!(reply.outcome, Outcome::Art(_)) {
+            let (_, url) = self.art_asked.take().expect("checked above");
+            match reply.outcome {
+                Outcome::RateLimited { retry_after_ms } => return self.poller.hold(now_ms, retry_after_ms),
+                Outcome::SignInExpired => {}
+                _ => return self.art_failed = Some(url),
+            }
+        }
         let was_poll = self.poll_id == Some(reply.id);
         if was_poll {
             self.poll_id = None;
@@ -943,6 +954,7 @@ mod input_tests {
 mod art_tests {
     use super::tests::{playing, poll_answer, track_playback};
     use super::*;
+    use crate::net::Problem;
 
     fn image() -> Image {
         Image::from_rgba(1, 1, vec![1, 2, 3, 255]).unwrap()
@@ -1016,6 +1028,32 @@ mod art_tests {
             a.tick(t + 10);
             assert!(art_requests(&mut a).is_empty());
         }
+    }
+
+    #[test]
+    fn art_failure_reported_as_offline_does_not_block_or_show_a_problem() {
+        let mut a = App::new(true, Some(600_000), 0);
+        poll_answer(&mut a, 0, with_art("A", 0));
+        a.tick(10);
+        let (id, _) = art_requests(&mut a)[0].clone();
+        a.reply(Reply { id, outcome: Outcome::Failed(Problem::Offline) }, 20);
+        assert!(matches!(a.screen(), Screen::Playing { .. }), "art failing is not a problem screen");
+        a.tick(30);
+        assert!(art_requests(&mut a).is_empty(), "A failed: not asked again");
+        poll_answer(&mut a, 5_000, with_art("B", 0));
+        a.tick(5_010);
+        assert_eq!(art_requests(&mut a)[0].1, "B", "the next track's art is still asked for");
+    }
+
+    #[test]
+    fn a_429_on_art_still_holds_everything() {
+        let mut a = App::new(true, Some(600_000), 0);
+        poll_answer(&mut a, 0, with_art("A", 0));
+        a.tick(10);
+        let (id, _) = art_requests(&mut a)[0].clone();
+        a.reply(Reply { id, outcome: Outcome::RateLimited { retry_after_ms: 20_000 } }, 20);
+        a.tick(5_000);
+        assert!(a.out.is_empty(), "nothing during the hold");
     }
 
     #[test]
