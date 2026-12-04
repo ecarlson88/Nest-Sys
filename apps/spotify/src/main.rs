@@ -2,16 +2,19 @@
 //!
 //!     cargo run -p spotify
 //!
-//! then open http://127.0.0.1:8480. Until the network thread comes (M3), the
-//! simulator answers every request itself with one made-up track, and on the
-//! unit the app shows its setup screen. On a unit, the launcher runs it.
+//! then open http://127.0.0.1:8480. In a browser, the
+//! simulator answers every request itself with one made-up track. On a unit,
+//! the launcher runs it, and the network thread answers once credentials are
+//! saved (credentials.json in the app's folder); without them it shows its
+//! setup screen.
 
 use nest_ui::canvas::{Canvas, FACE};
 use nest_ui::input::{Button, Event, Input};
 use spotify::app::{App, Light};
 use spotify::net::{Outcome, Reply, Request, Sent};
 use spotify::player::{Device, Playback, Track};
-use spotify::{draw, screen_off};
+use spotify::worker::Worker;
+use spotify::{credentials, draw, screen_off};
 
 /// The ring, the click and time made into events for the app.
 struct Front {
@@ -105,8 +108,55 @@ impl Canned {
     }
 }
 
-/// The app run the same way in a browser and on a unit; `answer` stands in
-/// for the network thread.
+/// Whatever answers the app's requests: the canned player in a browser, the
+/// network thread on a unit.
+trait Backend {
+    fn send(&mut self, sent: Sent, now_ms: u64);
+    /// The replies that are due.
+    fn replies(&mut self, now_ms: u64) -> Vec<Reply>;
+}
+
+impl Backend for Canned {
+    fn send(&mut self, sent: Sent, now_ms: u64) {
+        self.take([sent], now_ms);
+    }
+    fn replies(&mut self, now_ms: u64) -> Vec<Reply> {
+        Canned::replies(self, now_ms)
+    }
+}
+
+impl Backend for Worker {
+    fn send(&mut self, sent: Sent, _now_ms: u64) {
+        Worker::send(self, sent);
+    }
+    fn replies(&mut self, _now_ms: u64) -> Vec<Reply> {
+        Worker::replies(self)
+    }
+}
+
+/// Not signed in: nothing is sent, and nothing comes back.
+impl<B: Backend> Backend for Option<B> {
+    fn send(&mut self, sent: Sent, now_ms: u64) {
+        if let Some(b) = self {
+            b.send(sent, now_ms);
+        }
+    }
+    fn replies(&mut self, now_ms: u64) -> Vec<Reply> {
+        self.as_mut().map_or_else(Vec::new, |b| b.replies(now_ms))
+    }
+}
+
+/// One round of the app with its backend: true if the screen needs showing again.
+fn pump(run: &mut Runner, backend: &mut impl Backend, inputs: Vec<Input>, now_ms: u64) -> bool {
+    let replies = backend.replies(now_ms);
+    let draw = run.round(inputs, replies, now_ms);
+    for sent in run.front.app.out.drain(..) {
+        backend.send(sent, now_ms);
+    }
+    draw
+}
+
+/// The app run the same way in a browser and on a unit.
 struct Runner {
     front: Front,
     canvas: Canvas,
@@ -172,11 +222,9 @@ fn simulate(logo: Option<std::path::PathBuf>) -> std::io::Result<()> {
     let mut light = None;
     while !run.front.app.quit {
         let now = start.elapsed().as_millis() as u64;
-        let replies = canned.replies(now);
-        if run.round(server.poll(), replies, now) {
+        if pump(&mut run, &mut canned, server.poll(), now) {
             server.show(&run.canvas);
         }
-        canned.take(run.front.app.out.drain(..), now);
         run.front.app.sounds.clear();
         let l = run.front.app.light(now);
         if light != Some(l) {
@@ -204,28 +252,21 @@ fn unit(dir: std::path::PathBuf) -> std::io::Result<()> {
     let mut inputs = Inputs::open(Path::new("/dev/input"))?;
     let (beeper, tones) = (Beeper::open(), Tones::default());
     let start = std::time::Instant::now();
-    // Not signed in until M4: the setup screen, and nothing sent.
-    let mut run = Runner::new(App::new(false, screen_off::load(&screen_off::path(&dir)), 0));
+    // Signed in when the credentials are saved; M4's setup page will save them.
+    let saved = credentials::load(&dir);
+    let mut run = Runner::new(App::new(saved.is_some(), screen_off::load(&screen_off::path(&dir)), 0));
+    let mut backend = saved
+        .map(|c| Worker::spawn(spotify::client::Client::new(spotify::client::Endpoints::spotify()), c, dir.clone()));
     // Spotify's logo is put on the unit by hand, never kept in this repository.
     run.logo = load_logo(&dir.join("logo.png"));
     eprintln!("spotify: started");
     let mut light = None;
-    let mut replies = Vec::new();
     while !run.front.app.quit && !stop.load(Ordering::SeqCst) {
         let got = inputs.wait(run.wait_ms() as i32);
         let now = start.elapsed().as_millis() as u64;
-        if run.round(got, std::mem::take(&mut replies), now) {
+        if pump(&mut run, &mut backend, got, now) {
             fb.show(&run.canvas);
         }
-        // No network thread yet: every request fails as if offline, and art
-        // as no art.
-        replies.extend(run.front.app.out.drain(..).map(|s| Reply {
-            id: s.id,
-            outcome: match s.request {
-                Request::Art(_) => Outcome::Art(None),
-                _ => Outcome::Failed(spotify::net::Problem::Offline),
-            },
-        }));
         let l = run.front.app.light(now);
         if light != Some(l) {
             if let Some(b) = &mut backlight {
@@ -290,6 +331,39 @@ mod tests {
         assert!(matches!(run.front.app.screen(), Screen::Playing { .. }));
         assert!(!run.front.app.playback().unwrap().is_playing);
         assert!(!canned.playback.is_playing, "the pause reached the canned player");
+    }
+
+    /// Answers every request at once with the canned player: a stand-in for the
+    /// worker, which the loop reaches through the same trait.
+    struct Instant(Canned, Vec<Sent>);
+
+    impl Backend for Instant {
+        fn send(&mut self, sent: Sent, _now_ms: u64) {
+            self.1.push(sent);
+        }
+        fn replies(&mut self, now_ms: u64) -> Vec<Reply> {
+            std::mem::take(&mut self.1)
+                .into_iter()
+                .map(|s| Reply { id: s.id, outcome: self.0.answer(s.request, now_ms) })
+                .collect()
+        }
+    }
+
+    #[test]
+    fn a_backends_reply_reaches_the_screen() {
+        let mut run = Runner::new(App::new(true, Some(60_000), 0));
+        let mut backend = Instant(Canned::new(), Vec::new());
+        for now in (0..=200).step_by(10) {
+            pump(&mut run, &mut backend, Vec::new(), now);
+        }
+        assert!(matches!(run.front.app.screen(), Screen::Playing { .. }));
+    }
+
+    #[test]
+    fn no_backend_means_nothing_is_sent_and_nothing_comes_back() {
+        let mut none: Option<spotify::worker::Worker> = None;
+        none.send(Sent { id: 1, request: Request::Poll }, 0);
+        assert!(none.replies(0).is_empty());
     }
 
     #[test]
