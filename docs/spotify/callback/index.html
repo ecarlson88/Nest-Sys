@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex">
+    <meta name="referrer" content="no-referrer">
+    <title>Nest-Sys: Spotify sign-in</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #fff;
+        --fg: #1a1a1a;
+        --muted: #5c5c5c;
+        --link: #0b5cad;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #111;
+          --fg: #eee;
+          --muted: #a8a8a8;
+          --link: #7db4f0;
+        }
+      }
+      body {
+        margin: 0 auto;
+        max-width: 34rem;
+        padding: 3rem 1rem;
+        background: var(--bg);
+        color: var(--fg);
+        font:
+          1rem/1.6 system-ui,
+          sans-serif;
+      }
+      a {
+        color: var(--link);
+      }
+      .muted {
+        color: var(--muted);
+      }
+      [hidden] {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Spotify sign-in</h1>
+    <div id="going" hidden>
+      <p>Taking you back to your Nest…</p>
+      <p><a id="continue" href="./">Continue</a></p>
+      <p class="muted">Your phone must be on the same Wi-Fi as the Nest.</p>
+    </div>
+    <div id="refused" hidden>
+      <p>This sign-in link isn't for a Nest on your network.</p>
+      <p class="muted">Start again from the QR code on the Nest's screen.</p>
+    </div>
+    <noscript><p>This page needs JavaScript to take you back to your Nest.</p></noscript>
+    <script type="module">
+      // Forwards Spotify's answer to the Nest. The page stores nothing and sends
+      // nothing anywhere but the Nest; GitHub's servers see the request, as for
+      // any page, but the code is single-use and useless without the Nest's secret.
+      import { forward } from "./relay.js";
+
+      const to = forward(location.search);
+      if (to) {
+        document.getElementById("continue").href = to;
+        document.getElementById("going").hidden = false;
+        location.replace(to);
+      } else {
+        document.getElementById("refused").hidden = false;
+      }
+    </script>
+  </body>
+</html>
