@@ -49,6 +49,10 @@ struct Canned {
     waiting: Vec<(u64, Sent)>,
 }
 
+/// The canned track's art: the test image made for this repository.
+const CANNED_ART_URL: &str = "canned:art";
+const CANNED_ART: &[u8] = include_bytes!("../tests/data/art.jpg");
+
 /// How long a canned reply takes.
 const CANNED_MS: u64 = 300;
 
@@ -58,7 +62,7 @@ impl Canned {
             id: "canned".into(),
             name: "Time (You and I)".into(),
             artists: "Khruangbin".into(),
-            art_url: None,
+            art_url: Some(CANNED_ART_URL.into()),
             duration_ms: 240_000,
         };
         let device = Device { supports_volume: true, volume_percent: Some(40) };
@@ -93,7 +97,9 @@ impl Canned {
             Request::Pause => p.is_playing = false,
             Request::Next | Request::Previous => p.progress_ms = 0,
             Request::Volume(v) => p.device.volume_percent = Some(v),
-            Request::Art(_) => return Outcome::Art(None),
+            Request::Art(url) => {
+                return Outcome::Art((url == CANNED_ART_URL).then(|| spotify::art::decode(CANNED_ART).ok()).flatten())
+            }
         }
         Outcome::Done
     }
@@ -143,12 +149,25 @@ impl Runner {
     }
 }
 
-/// In a browser, on any computer.
-fn simulate() -> std::io::Result<()> {
+/// A logo for the logo screens: a PNG, never one kept in this repository.
+fn load_logo(path: &std::path::Path) -> Option<nest_ui::canvas::Image> {
+    let bytes = std::fs::read(path).ok()?;
+    match nest_ui::canvas::Image::from_png(&bytes) {
+        Ok(img) => Some(img),
+        Err(e) => {
+            eprintln!("spotify: {}: {e}", path.display());
+            None
+        }
+    }
+}
+
+/// In a browser, on any computer; `logo` is a PNG to try on the logo screens.
+fn simulate(logo: Option<std::path::PathBuf>) -> std::io::Result<()> {
     let mut server = nest_ui::sim::Server::bind("127.0.0.1:8480")?;
     println!("open http://127.0.0.1:8480");
     let start = std::time::Instant::now();
     let mut run = Runner::new(App::new(true, Some(screen_off::DEFAULT_MS), 0));
+    run.logo = logo.as_deref().and_then(load_logo);
     let mut canned = Canned::new();
     let mut light = None;
     while !run.front.app.quit {
@@ -187,6 +206,8 @@ fn unit(dir: std::path::PathBuf) -> std::io::Result<()> {
     let start = std::time::Instant::now();
     // Not signed in until M4: the setup screen, and nothing sent.
     let mut run = Runner::new(App::new(false, screen_off::load(&screen_off::path(&dir)), 0));
+    // Spotify's logo is put on the unit by hand, never kept in this repository.
+    run.logo = load_logo(&dir.join("logo.png"));
     eprintln!("spotify: started");
     let mut light = None;
     let mut replies = Vec::new();
@@ -240,7 +261,9 @@ fn main() -> std::io::Result<()> {
     if let Some(dir) = std::env::var_os("NEST_APP_DIR") {
         return unit(std::path::PathBuf::from(dir));
     }
-    simulate()
+    let args: Vec<String> = std::env::args().collect();
+    let logo = args.iter().position(|a| a == "--logo").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
+    simulate(logo)
 }
 
 #[cfg(test)]

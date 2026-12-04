@@ -87,7 +87,13 @@ fn playing(app: &App, canvas: &mut Canvas, now_ms: u64, focus: Option<Control>, 
         Some(art) => canvas.image_round(art, ART_CENTRE.0, ART_CENTRE.1, 2.0 * ART_R, fade),
         None => canvas.disc(ART_CENTRE.0, ART_CENTRE.1, ART_R, mix(BG, TRACK, fade)),
     }
-    for c in [Control::Previous, Control::PlayPause, Control::Next, Control::Volume] {
+    // A hold writes "Hold to exit" where the controls are: they make way.
+    let controls: &[Control] = if app.held_ms.is_some() {
+        &[Control::Volume]
+    } else {
+        &[Control::Previous, Control::PlayPause, Control::Next, Control::Volume]
+    };
+    for &c in controls {
         let (x, y) = control_at(c);
         let greyed = c == Control::Volume && !p.device.supports_volume;
         let mut rgb = if greyed { DIM2 } else { FG };
@@ -312,6 +318,17 @@ mod tests {
             let c = render(&a, None, 3_200);
             assert_eq!(c.get(240, (240.0 - EDGE_R - 8.0) as usize), RED, "on {screen:?}");
         }
+    }
+
+    #[test]
+    fn a_hold_clears_the_controls_for_hold_to_exit() {
+        let mut a = app_with(Outcome::Player(Some(playback(0, true))), None);
+        let (px, py) = control_at(Control::Previous);
+        let bar = (px as usize - 12, py as usize);
+        assert_eq!(render(&a, None, 0).get(bar.0, bar.1), FG, "Previous's bar");
+        a.handle(Event::Down, 1_000);
+        a.handle(Event::Hold, 1_700);
+        assert_eq!(render(&a, None, 2_000).get(bar.0, bar.1), BG);
     }
 
     #[test]

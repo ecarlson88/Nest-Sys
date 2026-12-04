@@ -4,9 +4,9 @@
 pub mod app;
 pub mod art;
 pub mod draw;
+pub mod layout;
 pub mod net;
 pub mod player;
 pub mod poll;
 pub mod screen_off;
 pub mod volume;
-pub mod layout;
