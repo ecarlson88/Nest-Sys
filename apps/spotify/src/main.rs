@@ -49,6 +49,10 @@ struct Canned {
     waiting: Vec<(u64, Sent)>,
 }
 
+/// The canned track's art: the test image made for this repository.
+const CANNED_ART_URL: &str = "canned:art";
+const CANNED_ART: &[u8] = include_bytes!("../tests/data/art.jpg");
+
 /// How long a canned reply takes.
 const CANNED_MS: u64 = 300;
 
@@ -58,7 +62,7 @@ impl Canned {
             id: "canned".into(),
             name: "Time (You and I)".into(),
             artists: "Khruangbin".into(),
-            art_url: None,
+            art_url: Some(CANNED_ART_URL.into()),
             duration_ms: 240_000,
         };
         let device = Device { supports_volume: true, volume_percent: Some(40) };
@@ -93,6 +97,9 @@ impl Canned {
             Request::Pause => p.is_playing = false,
             Request::Next | Request::Previous => p.progress_ms = 0,
             Request::Volume(v) => p.device.volume_percent = Some(v),
+            Request::Art(url) => {
+                return Outcome::Art((url == CANNED_ART_URL).then(|| spotify::art::decode(CANNED_ART).ok()).flatten())
+            }
         }
         Outcome::Done
     }
@@ -103,13 +110,15 @@ impl Canned {
 struct Runner {
     front: Front,
     canvas: Canvas,
+    /// The logo, from the app's folder, when there is one.
+    logo: Option<nest_ui::canvas::Image>,
     /// What was last drawn, to draw only when it changes.
-    last: Option<(String, String, bool)>,
+    last: Option<draw::Shown>,
 }
 
 impl Runner {
     fn new(app: App) -> Runner {
-        Runner { front: Front { app, button: Button::default() }, canvas: Canvas::new(FACE), last: None }
+        Runner { front: Front { app, button: Button::default() }, canvas: Canvas::new(FACE), logo: None, last: None }
     }
 
     /// One round: true if the screen needs showing again.
@@ -122,11 +131,10 @@ impl Runner {
         if app.light(now_ms) == Light::Off {
             return false;
         }
-        let (title, detail) = draw::words(app, now_ms);
-        let now = (title, detail, app.held_ms.is_some());
+        let now = draw::shown(app, now_ms);
         let draw = self.last.as_ref() != Some(&now) || app.held_ms.is_some();
         if draw {
-            draw::draw(app, &mut self.canvas, now_ms);
+            draw::draw(app, self.logo.as_ref(), &mut self.canvas, now_ms);
         }
         self.last = Some(now);
         draw
@@ -141,12 +149,25 @@ impl Runner {
     }
 }
 
-/// In a browser, on any computer.
-fn simulate() -> std::io::Result<()> {
+/// A logo for the logo screens: a PNG, never one kept in this repository.
+fn load_logo(path: &std::path::Path) -> Option<nest_ui::canvas::Image> {
+    let bytes = std::fs::read(path).ok()?;
+    match nest_ui::canvas::Image::from_png(&bytes) {
+        Ok(img) => Some(img),
+        Err(e) => {
+            eprintln!("spotify: {}: {e}", path.display());
+            None
+        }
+    }
+}
+
+/// In a browser, on any computer; `logo` is a PNG to try on the logo screens.
+fn simulate(logo: Option<std::path::PathBuf>) -> std::io::Result<()> {
     let mut server = nest_ui::sim::Server::bind("127.0.0.1:8480")?;
     println!("open http://127.0.0.1:8480");
     let start = std::time::Instant::now();
     let mut run = Runner::new(App::new(true, Some(screen_off::DEFAULT_MS), 0));
+    run.logo = logo.as_deref().and_then(load_logo);
     let mut canned = Canned::new();
     let mut light = None;
     while !run.front.app.quit {
@@ -185,6 +206,8 @@ fn unit(dir: std::path::PathBuf) -> std::io::Result<()> {
     let start = std::time::Instant::now();
     // Not signed in until M4: the setup screen, and nothing sent.
     let mut run = Runner::new(App::new(false, screen_off::load(&screen_off::path(&dir)), 0));
+    // Spotify's logo is put on the unit by hand, never kept in this repository.
+    run.logo = load_logo(&dir.join("logo.png"));
     eprintln!("spotify: started");
     let mut light = None;
     let mut replies = Vec::new();
@@ -194,14 +217,15 @@ fn unit(dir: std::path::PathBuf) -> std::io::Result<()> {
         if run.round(got, std::mem::take(&mut replies), now) {
             fb.show(&run.canvas);
         }
-        // No network thread yet: every request fails as if offline.
-        replies.extend(
-            run.front
-                .app
-                .out
-                .drain(..)
-                .map(|s| Reply { id: s.id, outcome: Outcome::Failed(spotify::net::Problem::Offline) }),
-        );
+        // No network thread yet: every request fails as if offline, and art
+        // as no art.
+        replies.extend(run.front.app.out.drain(..).map(|s| Reply {
+            id: s.id,
+            outcome: match s.request {
+                Request::Art(_) => Outcome::Art(None),
+                _ => Outcome::Failed(spotify::net::Problem::Offline),
+            },
+        }));
         let l = run.front.app.light(now);
         if light != Some(l) {
             if let Some(b) = &mut backlight {
@@ -238,7 +262,9 @@ fn main() -> std::io::Result<()> {
     if let Some(dir) = std::env::var_os("NEST_APP_DIR") {
         return unit(std::path::PathBuf::from(dir));
     }
-    simulate()
+    let args: Vec<String> = std::env::args().collect();
+    let logo = args.iter().position(|a| a == "--logo").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
+    simulate(logo)
 }
 
 #[cfg(test)]

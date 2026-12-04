@@ -257,6 +257,26 @@ impl Image {
         };
         Ok(Image { w: w as usize, h: h as usize, rgba })
     }
+
+    /// An image from rows of red, green, blue and alpha bytes, at most
+    /// IMAGE_MAX a side.
+    pub fn from_rgba(w: usize, h: usize, rgba: Vec<u8>) -> Result<Image, String> {
+        if w == 0 || h == 0 || w > IMAGE_MAX as usize || h > IMAGE_MAX as usize {
+            return Err(format!("{w}x{h} is not a size (1 to {IMAGE_MAX} a side)"));
+        }
+        if rgba.len() != w * h * 4 {
+            return Err(format!("{} bytes for {w}x{h}", rgba.len()));
+        }
+        Ok(Image { w, h, rgba })
+    }
+
+    pub fn width(&self) -> usize {
+        self.w
+    }
+
+    pub fn height(&self) -> usize {
+        self.h
+    }
 }
 
 /// How much of a pixel lies inside an edge `d` pixels away (negative
@@ -321,6 +341,17 @@ impl Canvas {
     /// `image` centred on (cx, cy), its longer side `size` across, at
     /// `opacity`. Four samples a pixel smooth it where it is made smaller.
     pub fn image(&mut self, image: &Image, cx: f32, cy: f32, size: f32, opacity: f32) {
+        self.image_clipped(image, cx, cy, size, opacity, false);
+    }
+
+    /// `image` centred on (cx, cy), its longer side `diameter` across, clipped
+    /// to the circle of that diameter with a smooth edge, at `opacity`.
+    pub fn image_round(&mut self, image: &Image, cx: f32, cy: f32, diameter: f32, opacity: f32) {
+        self.image_clipped(image, cx, cy, diameter, opacity, true);
+    }
+
+    fn image_clipped(&mut self, image: &Image, cx: f32, cy: f32, size: f32, opacity: f32, round: bool) {
+        let r = size / 2.0;
         let scale = size / image.w.max(image.h) as f32;
         let (left, top) = (cx - image.w as f32 * scale / 2.0, cy - image.h as f32 * scale / 2.0);
         let (right, bottom) = (2.0 * cx - left, 2.0 * cy - top);
@@ -341,10 +372,39 @@ impl Canvas {
                     }
                     alpha += a;
                 }
-                if alpha > 0.0 {
-                    let [r, g, b] = rgb.map(|c| (c / alpha).round() as u32);
-                    self.blend(x, y, r << 16 | g << 8 | b, alpha / 4.0 * opacity);
+                let clip = if round {
+                    let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
+                    cover((dx * dx + dy * dy).sqrt() - r)
+                } else {
+                    1.0
+                };
+                if alpha > 0.0 && clip > 0.0 {
+                    let [red, g, b] = rgb.map(|c| (c / alpha).round() as u32);
+                    self.blend(x, y, red << 16 | g << 8 | b, alpha / 4.0 * opacity * clip);
                 }
+            }
+        }
+    }
+
+    /// A filled triangle with smooth edges.
+    pub fn triangle(&mut self, a: (f32, f32), b: (f32, f32), c: (f32, f32), rgb: u32) {
+        // Signed distance outside each edge, whichever way the corners turn.
+        let turn = ((b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)).signum();
+        let edges = [(a, b), (b, c), (c, a)].map(|(p, q)| {
+            let (ex, ey) = (q.0 - p.0, q.1 - p.1);
+            let len = (ex * ex + ey * ey).sqrt().max(f32::EPSILON);
+            (p, ex / len, ey / len)
+        });
+        let (x0, x1) = (a.0.min(b.0).min(c.0).floor() as i32 - 1, a.0.max(b.0).max(c.0).ceil() as i32 + 1);
+        let (y0, y1) = (a.1.min(b.1).min(c.1).floor() as i32 - 1, a.1.max(b.1).max(c.1).ceil() as i32 + 1);
+        for y in y0.max(0)..=y1.min(self.size as i32 - 1) {
+            for x in x0.max(0)..=x1.min(self.size as i32 - 1) {
+                let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                let outside = edges
+                    .iter()
+                    .map(|&(p, ex, ey)| -turn * (ex * (py - p.1) - ey * (px - p.0)))
+                    .fold(f32::MIN, f32::max);
+                self.blend(x, y, rgb, cover(outside));
             }
         }
     }
@@ -522,6 +582,47 @@ impl Canvas {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn red(side: usize) -> Image {
+        Image::from_rgba(side, side, [255, 0, 0, 255].repeat(side * side)).unwrap()
+    }
+
+    #[test]
+    fn from_rgba_checks_its_size() {
+        let img = Image::from_rgba(2, 2, vec![0; 16]).unwrap();
+        assert_eq!((img.width(), img.height()), (2, 2));
+        assert!(Image::from_rgba(2, 2, vec![0; 15]).is_err());
+        assert!(Image::from_rgba(0, 2, vec![]).is_err());
+        assert!(Image::from_rgba(513, 1, vec![0; 513 * 4]).is_err());
+    }
+
+    #[test]
+    fn image_round_clips_the_corners() {
+        let mut c = Canvas::new(FACE);
+        c.image_round(&red(100), 240.0, 240.0, 100.0, 1.0);
+        assert_eq!(c.get(240, 240), 0xff0000);
+        assert_eq!(c.get(193, 193), 0x000000, "a corner of the square, outside the circle");
+        assert_eq!(c.get(240, 191), 0xff0000, "inside, near the top");
+    }
+
+    #[test]
+    fn image_round_fades_with_opacity() {
+        let mut c = Canvas::new(FACE);
+        c.image_round(&red(100), 240.0, 240.0, 100.0, 0.15);
+        let r = (c.get(240, 240) >> 16) as i32;
+        assert!((r - 38).abs() <= 2, "red {r}");
+    }
+
+    #[test]
+    fn triangle_fills_inside_only() {
+        let mut c = Canvas::new(FACE);
+        c.triangle((200.0, 200.0), (280.0, 240.0), (200.0, 280.0), 0xffffff);
+        assert_eq!(c.get(220, 240), 0xffffff);
+        assert_eq!(c.get(270, 210), 0x000000);
+        // Along the slanted top edge some pixels are only partly covered.
+        let partial = (210..230).filter(|&y| (1..255).contains(&(c.get(240, y) & 0xff))).count();
+        assert!(partial >= 1, "a smooth edge");
+    }
 
     /// A square PNG of one colour, `side` across.
     fn png_of(side: u32, rgba: [u8; 4]) -> Vec<u8> {
