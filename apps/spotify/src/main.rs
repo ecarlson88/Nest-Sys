@@ -104,13 +104,15 @@ impl Canned {
 struct Runner {
     front: Front,
     canvas: Canvas,
+    /// The logo, from the app's folder, when there is one.
+    logo: Option<nest_ui::canvas::Image>,
     /// What was last drawn, to draw only when it changes.
-    last: Option<(String, String, bool)>,
+    last: Option<draw::Shown>,
 }
 
 impl Runner {
     fn new(app: App) -> Runner {
-        Runner { front: Front { app, button: Button::default() }, canvas: Canvas::new(FACE), last: None }
+        Runner { front: Front { app, button: Button::default() }, canvas: Canvas::new(FACE), logo: None, last: None }
     }
 
     /// One round: true if the screen needs showing again.
@@ -123,11 +125,10 @@ impl Runner {
         if app.light(now_ms) == Light::Off {
             return false;
         }
-        let (title, detail) = draw::words(app, now_ms);
-        let now = (title, detail, app.held_ms.is_some());
+        let now = draw::shown(app, now_ms);
         let draw = self.last.as_ref() != Some(&now) || app.held_ms.is_some();
         if draw {
-            draw::draw(app, &mut self.canvas, now_ms);
+            draw::draw(app, self.logo.as_ref(), &mut self.canvas, now_ms);
         }
         self.last = Some(now);
         draw
