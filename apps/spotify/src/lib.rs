@@ -11,6 +11,7 @@ pub mod layout;
 pub mod net;
 pub mod player;
 pub mod poll;
+pub mod qr;
 pub mod screen_off;
 pub mod volume;
 pub mod worker;

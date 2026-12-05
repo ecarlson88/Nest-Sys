@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 nest-ui = { path = "../../crates/nest-ui" }
+qrcodegen = "1"
 serde_json = "1"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 zune-jpeg = { version = "0.5", default-features = false, features = ["std"] }
