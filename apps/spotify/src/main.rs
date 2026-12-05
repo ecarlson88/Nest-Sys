@@ -181,10 +181,10 @@ impl Runner {
         if app.light(now_ms) == Light::Off {
             return false;
         }
-        let now = draw::shown(app, now_ms);
+        let now = draw::shown(app, None, now_ms);
         let draw = self.last.as_ref() != Some(&now) || app.held_ms.is_some();
         if draw {
-            draw::draw(app, self.logo.as_ref(), &mut self.canvas, now_ms);
+            draw::draw(app, self.logo.as_ref(), None, &mut self.canvas, now_ms);
         }
         self.last = Some(now);
         draw

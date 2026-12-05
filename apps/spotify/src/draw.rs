@@ -3,7 +3,8 @@
 //! screens with their messages; the menu; and the exit arc over all.
 
 use crate::app::{App, Control, Screen};
-use nest_ui::canvas::{Canvas, Image};
+use crate::qr::Qr;
+use nest_ui::canvas::{Canvas, Image, FACE};
 
 use crate::layout::{
     chord, control_at, fit_row, ARTIST_SIZE, ARTIST_Y, ART_CENTRE, ART_R, GREEN, ICON, RING_R, RING_W, ROW_MARGIN,
@@ -20,10 +21,31 @@ const LOGO_PX: f32 = 160.0;
 /// The first line of a logo screen's message.
 const MESSAGE_Y: f32 = 290.0;
 
+/// Pixels a QR module takes on the face: a whole number, so its edges are exact.
+pub const QR_MODULE_PX: usize = 5;
+/// The QR card's centre line, and the row of the line under it.
+const QR_Y: usize = 215;
+const QR_MESSAGE_Y: f32 = 360.0;
+
+/// What the setup screens show in place of a plain message.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SetupView {
+    /// The setup page's QR code.
+    Qr(Qr),
+    /// Why there is none: no Wi-Fi, the port taken.
+    Message(&'static str),
+}
+
+/// Where the QR card's top left goes, so that it is centred on whole pixels.
+pub fn qr_origin(side_px: usize) -> (f32, f32) {
+    (((FACE - side_px) / 2) as f32, (QR_Y - side_px / 2) as f32)
+}
+
 /// What changes the picture: draw again only when this does.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shown {
     screen: Screen,
+    setup: Option<SetupView>,
     track: Option<String>,
     playing: bool,
     volume: Option<u8>,
@@ -34,10 +56,11 @@ pub struct Shown {
     held: bool,
 }
 
-pub fn shown(app: &App, now_ms: u64) -> Shown {
+pub fn shown(app: &App, setup: Option<&SetupView>, now_ms: u64) -> Shown {
     let p = app.playback();
     Shown {
         screen: app.screen(),
+        setup: setup.cloned(),
         track: p.and_then(|p| p.track.as_ref()).map(|t| t.id.clone()),
         playing: p.is_some_and(|p| p.is_playing),
         volume: p.and_then(|p| p.device.volume_percent),
@@ -49,15 +72,17 @@ pub fn shown(app: &App, now_ms: u64) -> Shown {
 }
 
 /// Draws the screen at `now_ms`, with the logo if there is one.
-pub fn draw(app: &App, logo: Option<&Image>, canvas: &mut Canvas, now_ms: u64) {
+pub fn draw(app: &App, logo: Option<&Image>, setup: Option<&SetupView>, canvas: &mut Canvas, now_ms: u64) {
     canvas.clear(BG);
     match app.screen() {
         Screen::Playing { focus } => playing(app, canvas, now_ms, Some(focus), false),
         Screen::Volume => playing(app, canvas, now_ms, None, true),
-        Screen::Setup => logo_screen(canvas, logo, "Set up on your phone"),
+        Screen::Setup => setup_screen(canvas, logo, setup, "Scan with your phone", "Set up on your phone"),
         Screen::Starting | Screen::Idle => logo_screen(canvas, logo, ""),
         Screen::Problem(p) => logo_screen(canvas, logo, p.message()),
-        Screen::SignInExpired => logo_screen(canvas, logo, "Sign in to Spotify again"),
+        Screen::SignInExpired => {
+            setup_screen(canvas, logo, setup, "Sign in to Spotify again", "Sign in to Spotify again")
+        }
         Screen::Menu { at } => {
             let rows: Vec<String> = App::MENU.iter().map(|m| m.label().to_string()).collect();
             look::drum(canvas, &rows, at as f32, mix(BG, GREEN, 0.25), FG);
@@ -147,6 +172,32 @@ fn icon(canvas: &mut Canvas, c: Control, is_playing: bool, x: f32, y: f32, rgb: 
 }
 
 /// The logo, or the word "Spotify" without one, and a message under it.
+/// A setup screen: the QR code on a white card with `qr_message` under it; or,
+/// when there is none, the logo with the reason, or with `plain_message`.
+fn setup_screen(
+    canvas: &mut Canvas,
+    logo: Option<&Image>,
+    setup: Option<&SetupView>,
+    qr_message: &str,
+    plain_message: &str,
+) {
+    match setup {
+        Some(SetupView::Qr(qr)) => {
+            match logo {
+                Some(img) => canvas.image(img, C, 62.0, 90.0, 1.0),
+                None => canvas.text_centred(C, 62.0, "Spotify", 30.0, Weight::Bold, 300.0, FG),
+            }
+            let card = qr.image(QR_MODULE_PX);
+            let side = card.width();
+            let (x0, y0) = qr_origin(side);
+            canvas.image(&card, x0 + side as f32 / 2.0, y0 + side as f32 / 2.0, side as f32, 1.0);
+            canvas.text_centred(C, QR_MESSAGE_Y, qr_message, 22.0, Weight::Regular, 340.0, DIM);
+        }
+        Some(SetupView::Message(message)) => logo_screen(canvas, logo, message),
+        None => logo_screen(canvas, logo, plain_message),
+    }
+}
+
 fn logo_screen(canvas: &mut Canvas, logo: Option<&Image>, message: &str) {
     match logo {
         Some(img) => canvas.image(img, C, LOGO_Y, LOGO_PX, 1.0),
@@ -164,6 +215,7 @@ mod tests {
     use crate::layout::{control_at, ART_CENTRE, GREEN};
     use crate::net::{Outcome, Problem, Reply, Request};
     use crate::player::{Device, Playback, Track};
+    use crate::qr::Qr;
     use nest_ui::canvas::FACE;
     use nest_ui::input::Event;
     use nest_ui::look::{BG, DIM2, EDGE_R, EDGE_START, FG, RED, TRACK};
@@ -206,9 +258,20 @@ mod tests {
     }
 
     fn render(a: &App, logo: Option<&Image>, now_ms: u64) -> Canvas {
+        render_setup(a, logo, None, now_ms)
+    }
+
+    fn render_setup(a: &App, logo: Option<&Image>, setup: Option<&SetupView>, now_ms: u64) -> Canvas {
         let mut c = Canvas::new(FACE);
-        draw(a, logo, &mut c, now_ms);
+        draw(a, logo, setup, &mut c, now_ms);
         c
+    }
+
+    const SETUP_URL: &str = "http://192.168.0.3:8480/setup?k=0123456789abcdef01234567";
+
+    fn qr_view() -> (SetupView, Qr) {
+        let qr = Qr::new(SETUP_URL).unwrap();
+        (SetupView::Qr(qr.clone()), qr)
     }
 
     fn brightness(rgb: u32) -> u32 {
@@ -334,7 +397,74 @@ mod tests {
     #[test]
     fn shown_changes_with_the_second_but_not_between() {
         let a = app_with(Outcome::Player(Some(playback(0, true))), None);
-        assert_eq!(shown(&a, 100), shown(&a, 900));
-        assert_ne!(shown(&a, 100), shown(&a, 1_100));
+        assert_eq!(shown(&a, None, 100), shown(&a, None, 900));
+        assert_ne!(shown(&a, None, 100), shown(&a, None, 1_100));
+    }
+
+    fn setup_app() -> App {
+        App::new(false, Some(60_000), 0)
+    }
+
+    #[test]
+    fn setup_draws_a_white_card_with_the_qr() {
+        let (view, qr) = qr_view();
+        let c = render_setup(&setup_app(), None, Some(&view), 0);
+        let side = (qr.side() + 8) * QR_MODULE_PX;
+        let (x0, y0) = qr_origin(side);
+        let (x0, y0) = (x0 as usize, y0 as usize);
+        // The quiet zone is white, and the code's edges are whole pixels: no blending.
+        assert_eq!(c.get(x0 + 2, y0 + 2), 0xffffff);
+        let first = x0 + 4 * QR_MODULE_PX;
+        let row = y0 + 4 * QR_MODULE_PX + QR_MODULE_PX / 2;
+        assert_eq!(c.get(first - 1, row), 0xffffff);
+        assert_eq!(c.get(first, row), 0x000000, "the finder's first module, edge exact");
+        assert_eq!(c.get(first + 7 * QR_MODULE_PX - 1, row), 0x000000, "its last");
+        assert_eq!(c.get(first + 7 * QR_MODULE_PX, row), 0xffffff, "the separator after it");
+        // Every module is where the code says it is.
+        for my in 0..qr.side() {
+            for mx in 0..qr.side() {
+                let (px, py) = (first + mx * QR_MODULE_PX + 2, y0 + 4 * QR_MODULE_PX + my * QR_MODULE_PX + 2);
+                assert_eq!(c.get(px, py) == 0x000000, qr.dark(mx, my), "module ({mx}, {my})");
+            }
+        }
+        // The card is wholly inside the round face.
+        for (x, y) in [(x0, y0), (x0 + side - 1, y0), (x0, y0 + side - 1), (x0 + side - 1, y0 + side - 1)] {
+            let (dx, dy) = (x as f32 - 239.5, y as f32 - 239.5);
+            assert!((dx * dx + dy * dy).sqrt() < 235.0, "corner ({x}, {y})");
+            assert_eq!(c.get(x, y), 0xffffff);
+        }
+    }
+
+    #[test]
+    fn setup_without_a_qr_shows_its_message() {
+        let message = SetupView::Message("Connect to Wi-Fi to set up");
+        let with = render_setup(&setup_app(), None, Some(&message), 0);
+        let without = render_setup(&setup_app(), None, None, 0);
+        assert!(with.to_png() != without.to_png(), "the message is drawn");
+        let (_, qr) = qr_view();
+        let (x0, y0) = qr_origin((qr.side() + 8) * QR_MODULE_PX);
+        assert_ne!(with.get(x0 as usize + 2, y0 as usize + 2), 0xffffff, "no card without a code");
+    }
+
+    #[test]
+    fn sign_in_expired_draws_the_qr_too() {
+        let (view, qr) = qr_view();
+        let expired = app_with(Outcome::SignInExpired, None);
+        assert_eq!(expired.screen(), Screen::SignInExpired);
+        let c = render_setup(&expired, None, Some(&view), 0);
+        let (x0, y0) = qr_origin((qr.side() + 8) * QR_MODULE_PX);
+        assert_eq!(c.get(x0 as usize + 2, y0 as usize + 2), 0xffffff);
+        let plain = render_setup(&expired, None, None, 0);
+        assert_ne!(plain.get(x0 as usize + 2, y0 as usize + 2), 0xffffff);
+    }
+
+    #[test]
+    fn the_qr_changes_what_is_shown() {
+        let (view, _) = qr_view();
+        let a = setup_app();
+        assert_ne!(shown(&a, None, 0), shown(&a, Some(&view), 0));
+        assert_eq!(shown(&a, Some(&view), 0), shown(&a, Some(&view), 500));
+        let message = SetupView::Message("x");
+        assert_ne!(shown(&a, Some(&message), 0), shown(&a, Some(&view), 0));
     }
 }

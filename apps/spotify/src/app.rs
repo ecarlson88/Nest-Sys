@@ -162,6 +162,26 @@ impl App {
         }
     }
 
+    /// True while a setup screen is what the app is on: no sign-in yet, "Sign in
+    /// again" chosen, or Spotify refused the saved one. Also with the screen dark.
+    pub fn setup_wanted(&self) -> bool {
+        self.mode == Mode::Setup || self.status == Status::SignInExpired
+    }
+
+    /// A sign-in finished and was saved: the app leaves setup, forgets an expired
+    /// sign-in, wakes the screen, and asks Spotify what is playing at once.
+    pub fn signed_in_now(&mut self, now_ms: u64) {
+        self.signed_in = true;
+        self.mode = Mode::Controls;
+        self.status = Status::Starting;
+        self.stopped = false;
+        self.menu = None;
+        self.current = None;
+        self.poll_id = None;
+        self.poller = Poller::default();
+        self.touched_ms = now_ms;
+    }
+
     pub fn screen(&self) -> Screen {
         if let Some(at) = self.menu {
             return Screen::Menu { at };
@@ -947,6 +967,73 @@ mod input_tests {
             }
         }
         assert!(polls <= 8, "{polls} polls in 30 s");
+    }
+
+    /// What the app sends while time goes from `from_ms` to `to_ms`, ticking every 100 ms.
+    fn requests_between(a: &mut App, from_ms: u64, to_ms: u64) -> Vec<Request> {
+        let mut sent = Vec::new();
+        for now in (from_ms..=to_ms).step_by(100) {
+            a.tick(now);
+            sent.extend(a.out.drain(..).map(|s| s.request).filter(|r| !matches!(r, Request::Art(_))));
+        }
+        sent
+    }
+
+    #[test]
+    fn setup_is_wanted_on_setup_and_after_sign_in_expired() {
+        assert!(App::new(false, Some(60_000), 0).setup_wanted());
+        let mut a = playing();
+        assert!(!a.setup_wanted());
+        poll_answer(&mut a, 5_000, Outcome::SignInExpired);
+        assert!(a.setup_wanted());
+        let mut b = playing();
+        hold(&mut b, 1_000);
+        assert_eq!(b.screen(), Screen::Menu { at: 0 });
+        assert!(!b.setup_wanted(), "a menu over the controls");
+        click(&mut b, 2_000);
+        assert_eq!(b.screen(), Screen::Setup, "Sign in again");
+        assert!(b.setup_wanted());
+        let mut idle = playing();
+        poll_answer(&mut idle, 5_000, Outcome::Player(None));
+        assert!(!idle.setup_wanted());
+        let mut problem = playing();
+        poll_answer(&mut problem, 5_000, Outcome::Failed(Problem::Offline));
+        assert!(!problem.setup_wanted());
+        let dark = App::new(false, Some(1_000), 0);
+        assert_eq!(dark.light(5_000), Light::Off);
+        assert!(dark.setup_wanted(), "still wanted with the screen dark");
+    }
+
+    #[test]
+    fn signing_in_leaves_setup() {
+        let mut a = App::new(false, Some(60_000), 0);
+        a.tick(0);
+        assert!(a.out.is_empty());
+        a.signed_in_now(1_000);
+        a.tick(1_000);
+        assert_eq!(a.screen(), Screen::Starting);
+        assert_eq!(a.out, [Sent { id: 1, request: Request::Poll }]);
+        assert!(!a.setup_wanted());
+    }
+
+    #[test]
+    fn signing_in_again_clears_an_expired_sign_in() {
+        let mut a = playing();
+        poll_answer(&mut a, 5_000, Outcome::SignInExpired);
+        assert!(requests_between(&mut a, 5_000, 20_000).is_empty());
+        a.signed_in_now(20_000);
+        assert_eq!(a.screen(), Screen::Starting);
+        // A poll goes out at once (poll_answer finds it), and its answer is shown.
+        poll_answer(&mut a, 20_000, Outcome::Player(Some(track_playback(true, 20_000))));
+        assert_eq!(a.screen(), Screen::Playing { focus: Control::PlayPause });
+    }
+
+    #[test]
+    fn signing_in_wakes_a_dark_screen() {
+        let mut a = App::new(false, Some(1_000), 0);
+        assert_eq!(a.light(5_000), Light::Off);
+        a.signed_in_now(5_000);
+        assert_eq!(a.light(5_000), Light::On);
     }
 }
 

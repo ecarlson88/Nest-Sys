@@ -7,8 +7,23 @@ use qrcodegen::{QrCode, QrCodeEcc, QrSegment, Version};
 /// Light modules all round the code, in modules (the standard's four).
 const QUIET: usize = 4;
 
+#[derive(Clone)]
 pub struct Qr {
     code: QrCode,
+    /// What it says: two codes are the same when their texts are.
+    text: String,
+}
+
+impl PartialEq for Qr {
+    fn eq(&self, other: &Qr) -> bool {
+        self.text == other.text
+    }
+}
+
+impl std::fmt::Debug for Qr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Qr").field("side", &self.side()).finish_non_exhaustive()
+    }
 }
 
 impl Qr {
@@ -18,7 +33,7 @@ impl Qr {
         let code =
             QrCode::encode_segments_advanced(&segments, QrCodeEcc::Low, Version::new(1), Version::new(4), None, true)
                 .ok()?;
-        Some(Qr { code })
+        Some(Qr { code, text: text.to_string() })
     }
 
     /// Modules on a side, without the quiet zone.
@@ -65,6 +80,13 @@ mod tests {
         let qr = Qr::new(URL).unwrap();
         assert!((21..=33).contains(&qr.side()), "{}", qr.side());
         assert_eq!(qr.side() % 2, 1);
+    }
+
+    #[test]
+    fn equal_texts_make_equal_codes() {
+        assert!(Qr::new(URL) == Qr::new(URL));
+        assert!(Qr::new(URL) != Qr::new("http://192.168.0.3:8480/setup?k=x"));
+        assert!(Qr::new(URL).unwrap().clone() == Qr::new(URL).unwrap());
     }
 
     #[test]
