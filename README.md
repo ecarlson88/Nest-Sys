@@ -25,7 +25,7 @@ the click to choose one.
 | App packages (`nest-app`) | Built and tested on a computer. Not yet tried on a unit.                   |
 | Pomodoro app              | Built and tested on a computer. Not yet tried on a unit.                   |
 | Q-SYS app                 | Runs on a unit. Tried against Designer's emulation only, no real Core.     |
-| Spotify app               | State machine built and tested on a computer. No network or drawing yet.   |
+| Spotify app               | Screens drawn and the Web API client built; sign-in is by hand until M4.   |
 | Planned apps              | Issues with their notes: OpenAVC, Crestron, Extron, USB macropad, …        |
 
 Only the **3rd generation** (`diamond3`) is supported, powered over USB with
