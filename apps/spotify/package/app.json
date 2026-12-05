@@ -1,0 +1,1 @@
+{ "id": "spotify", "name": "Spotify", "version": "0.1.0", "exec": "bin/spotify", "devices": ["diamond3"] }
