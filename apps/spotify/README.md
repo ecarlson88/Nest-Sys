@@ -56,6 +56,33 @@ The result is `credentials.json` in the app's folder
 
 Spotify sometimes sends a new refresh token; the app saves it in place.
 
+## Putting it on a unit
+
+`package/` is the folder `nest-app pack` takes: `app.json`, and `icon.png`
+rendered at 256x256 from [`icon.svg`](icon.svg) (our own, not Spotify's).
+Raise `version` in [`package/app.json`](package/app.json) before packing a new
+one. From the repository root, after building as below:
+
+```sh
+cargo run -p launcher --bin nest-app -- pack apps/spotify/package \
+  --program target/armv7-unknown-linux-musleabihf/thermostat/spotify -o .work/spotify.nestapp
+cargo run -p launcher --bin nest-app -- install <unit> .work/spotify.nestapp
+```
+
+An update keeps `credentials.json` and `logo.png` in the app's folder.
+
+## Still to do on the unit
+
+Built and tested on a computer only. On the gen 3:
+
+- [ ] A real sign-in from Android Chrome and from iOS Safari: Spotify arriving
+      at the relay page, then the phone reaching `http://<unit>:8480/callback`.
+- [ ] The QR code's size and scan distance on the real display.
+- [ ] Playing, pause, skip and volume against a real account; the 5 s poll,
+      the art's memory and the binary size, measured.
+- [ ] `APPS.md`'s "Before calling an app done", every line.
+- [ ] Spotify's brand guidelines, including a third-party app using their green.
+
 ## Building for the unit
 
 `ring`, which rustls uses, compiles some C, so the build needs a C compiler
