@@ -6,10 +6,10 @@ What it does and why is in [DESIGN.md](DESIGN.md); how it is built, in
 [PLAN.md](PLAN.md). The rules every launcher app keeps are in
 [APPS.md](../../tools/launcher/APPS.md).
 
-**Status: M3, the network thread; sign-in is by hand until M4.** On a unit the
-app talks to Spotify's Web API once it has saved credentials (below). The
-simulator still answers with one made-up track and a test image as its art,
-made for this repository.
+**Status: M4, you can sign in from your phone.** On a unit the app shows a
+QR code, you scan it, and the phone does the rest; then the app talks to
+Spotify's Web API. The simulator still answers with one made-up track and a
+test image as its art, made for this repository.
 
 ## In a browser
 
@@ -20,7 +20,8 @@ cargo run -p spotify     # then http://127.0.0.1:8480
 
 The mouse wheel turns the ring, and a click or Space is the click; hold Space
 to hold. `cargo run -p spotify -- --logo PATH` tries a PNG logo on the logo
-screens.
+screens, and `-- --setup` starts signed out to show the setup screen (its page
+is then on 127.0.0.1:8481).
 
 ## The logo
 
@@ -29,22 +30,31 @@ put a PNG named `logo.png` (transparent, at most 512 px a side; it is drawn
 160 px across) in the app's folder on the unit, `/media/data/apps/spotify/`.
 Without it, the app writes "Spotify". Check Spotify's brand guidelines first.
 
-## Credentials (until the setup page, M4)
+## Signing in
 
-On a unit the app starts signed in when `credentials.json` in its folder
-(`/media/data/apps/spotify/`) holds your Client ID and a refresh token, and
-shows its setup screen when it does not:
+Spotify needs Premium to control playback. Once:
+
+1. In Spotify's [developer dashboard](https://developer.spotify.com/dashboard),
+   create an app (a Premium account owns it) with the redirect URI
+   `https://ecarlson88.github.io/Nest-Sys/spotify/callback/` and the Web API.
+   Copy its Client ID.
+2. Open the app on the unit. With no sign-in it shows a QR code; the unit must
+   be on Wi-Fi, and your phone on the same Wi-Fi.
+3. Scan the code, paste the Client ID, and approve on Spotify's page. The unit
+   shows the player when it is done.
+
+The setup page runs on the unit (port 8480) only while the QR code is shown,
+and only answers a link that carries the code on the screen. The app also
+shows the QR code again if Spotify stops accepting the saved sign-in.
+
+The result is `credentials.json` in the app's folder
+(`/media/data/apps/spotify/`), written with mode 600; never commit it:
 
 ```json
 { "client_id": "<your Client ID>", "refresh_token": "<a refresh token>" }
 ```
 
-Create the app in Spotify's developer dashboard (a Premium account owns it),
-then get a first refresh token once with Spotify's
-[authorization code with PKCE flow](https://developer.spotify.com/documentation/web-api/tutorials/code-pkce-flow),
-with the scopes `user-read-playback-state user-modify-playback-state`. Keep the
-file private (the app writes it with mode 600) and never commit it. Spotify
-sometimes sends a new refresh token; the app saves it in place.
+Spotify sometimes sends a new refresh token; the app saves it in place.
 
 ## Building for the unit
 

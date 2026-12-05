@@ -2,7 +2,8 @@
 //!
 //!     cargo run -p spotify
 //!
-//! then open http://127.0.0.1:8480. In a browser, the
+//! then open http://127.0.0.1:8480 (`-- --setup` starts signed out, to look at
+//! the setup screen, with its page on 127.0.0.1:8481). In a browser, the
 //! simulator answers every request itself with one made-up track. On a unit,
 //! the launcher runs it, and the network thread answers once credentials are
 //! saved (credentials.json in the app's folder); without them it shows its
@@ -11,10 +12,14 @@
 use nest_ui::canvas::{Canvas, FACE};
 use nest_ui::input::{Button, Event, Input};
 use spotify::app::{App, Light};
+use spotify::credentials::Credentials;
+use spotify::http::SetupServer;
 use spotify::net::{Outcome, Reply, Request, Sent};
 use spotify::player::{Device, Playback, Track};
+use spotify::qr::Qr;
 use spotify::worker::Worker;
 use spotify::{credentials, draw, screen_off};
+use std::net::Ipv4Addr;
 
 /// The ring, the click and time made into events for the app.
 struct Front {
@@ -156,6 +161,62 @@ fn pump(run: &mut Runner, backend: &mut impl Backend, inputs: Vec<Input>, now_ms
     draw
 }
 
+/// How long after no Wi-Fi or a taken port before starting setup is tried again.
+const RETRY_MS: u64 = 5_000;
+
+/// What the setup server needs from the machine it runs on.
+trait Launcher {
+    /// The machine's private IPv4 address on the network, if it has one.
+    fn address(&self) -> Option<Ipv4Addr>;
+    fn start(&self, address: Ipv4Addr) -> std::io::Result<SetupServer>;
+}
+
+/// The setup server and what the setup screen shows for it: running while the
+/// app wants setup, and not otherwise.
+#[derive(Default)]
+struct Setup {
+    server: Option<SetupServer>,
+    view: Option<draw::SetupView>,
+    /// When a failed start may be tried again.
+    retry_ms: Option<u64>,
+}
+
+impl Setup {
+    /// One round; the credentials, once the phone has finished signing in.
+    fn step(&mut self, app: &App, launcher: &impl Launcher, now_ms: u64) -> Option<Credentials> {
+        if !app.setup_wanted() {
+            *self = Setup::default();
+            return None;
+        }
+        if let Some(credentials) = self.server.as_ref().and_then(SetupServer::done) {
+            *self = Setup::default();
+            return Some(credentials);
+        }
+        if self.server.is_none() && self.retry_ms.is_none_or(|at| now_ms >= at) {
+            self.retry_ms = None;
+            self.view = Some(match launcher.address() {
+                None => draw::SetupView::Message("Connect to Wi-Fi to set up"),
+                Some(address) => match launcher.start(address) {
+                    Ok(server) => {
+                        let view = Qr::new(&server.url())
+                            .map_or(draw::SetupView::Message("Can't start setup."), draw::SetupView::Qr);
+                        self.server = Some(server);
+                        view
+                    }
+                    Err(e) => {
+                        eprintln!("spotify: setup server: {}", e.kind());
+                        draw::SetupView::Message("Can't start setup. Port 8480 is in use.")
+                    }
+                },
+            });
+            if self.server.is_none() {
+                self.retry_ms = Some(now_ms + RETRY_MS);
+            }
+        }
+        None
+    }
+}
+
 /// The app run the same way in a browser and on a unit.
 struct Runner {
     front: Front,
@@ -164,11 +225,19 @@ struct Runner {
     logo: Option<nest_ui::canvas::Image>,
     /// What was last drawn, to draw only when it changes.
     last: Option<draw::Shown>,
+    /// What the setup screens show, from `Setup`.
+    setup: Option<draw::SetupView>,
 }
 
 impl Runner {
     fn new(app: App) -> Runner {
-        Runner { front: Front { app, button: Button::default() }, canvas: Canvas::new(FACE), logo: None, last: None }
+        Runner {
+            front: Front { app, button: Button::default() },
+            canvas: Canvas::new(FACE),
+            logo: None,
+            last: None,
+            setup: None,
+        }
     }
 
     /// One round: true if the screen needs showing again.
@@ -181,10 +250,10 @@ impl Runner {
         if app.light(now_ms) == Light::Off {
             return false;
         }
-        let now = draw::shown(app, None, now_ms);
+        let now = draw::shown(app, self.setup.as_ref(), now_ms);
         let draw = self.last.as_ref() != Some(&now) || app.held_ms.is_some();
         if draw {
-            draw::draw(app, self.logo.as_ref(), None, &mut self.canvas, now_ms);
+            draw::draw(app, self.logo.as_ref(), self.setup.as_ref(), &mut self.canvas, now_ms);
         }
         self.last = Some(now);
         draw
@@ -196,6 +265,58 @@ impl Runner {
         } else {
             30
         }
+    }
+}
+
+/// The unit's own network: the address its default route leaves from, and
+/// the setup server on port 8480.
+struct Network {
+    dir: std::path::PathBuf,
+}
+
+impl Launcher for Network {
+    fn address(&self) -> Option<Ipv4Addr> {
+        // Connecting a UDP socket sends nothing; it only picks the route.
+        let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+        socket.connect("192.0.2.1:9").ok()?;
+        match socket.local_addr().ok()?.ip() {
+            std::net::IpAddr::V4(ip) if ip.is_private() => Some(ip),
+            _ => None,
+        }
+    }
+
+    fn start(&self, address: Ipv4Addr) -> std::io::Result<SetupServer> {
+        SetupServer::start(spotify::http::Config {
+            bind: format!("0.0.0.0:{}", spotify::signin::PORT),
+            address,
+            client: spotify::client::Client::new(spotify::client::Endpoints::spotify()),
+            dir: self.dir.clone(),
+            saved_client_id: credentials::load(&self.dir).map(|c| c.client_id),
+            read_timeout: std::time::Duration::from_secs(5),
+        })
+    }
+}
+
+/// For `--setup` in a browser: the setup screen for looking at, with a server
+/// that only the simulator's own computer can reach.
+struct Preview;
+
+impl Launcher for Preview {
+    fn address(&self) -> Option<Ipv4Addr> {
+        Some(Ipv4Addr::LOCALHOST)
+    }
+
+    fn start(&self, address: Ipv4Addr) -> std::io::Result<SetupServer> {
+        let dir = std::env::temp_dir().join("spotify-setup-preview");
+        std::fs::create_dir_all(&dir)?;
+        SetupServer::start(spotify::http::Config {
+            bind: "127.0.0.1:8481".into(),
+            address,
+            client: spotify::client::Client::new(spotify::client::Endpoints::spotify()),
+            dir,
+            saved_client_id: None,
+            read_timeout: std::time::Duration::from_secs(5),
+        })
     }
 }
 
@@ -212,16 +333,21 @@ fn load_logo(path: &std::path::Path) -> Option<nest_ui::canvas::Image> {
 }
 
 /// In a browser, on any computer; `logo` is a PNG to try on the logo screens.
-fn simulate(logo: Option<std::path::PathBuf>) -> std::io::Result<()> {
+fn simulate(logo: Option<std::path::PathBuf>, setup_preview: bool) -> std::io::Result<()> {
     let mut server = nest_ui::sim::Server::bind("127.0.0.1:8480")?;
     println!("open http://127.0.0.1:8480");
     let start = std::time::Instant::now();
-    let mut run = Runner::new(App::new(true, Some(screen_off::DEFAULT_MS), 0));
+    let mut run = Runner::new(App::new(!setup_preview, Some(screen_off::DEFAULT_MS), 0));
     run.logo = logo.as_deref().and_then(load_logo);
     let mut canned = Canned::new();
+    let mut setup = Setup::default();
     let mut light = None;
     while !run.front.app.quit {
         let now = start.elapsed().as_millis() as u64;
+        if setup_preview {
+            setup.step(&run.front.app, &Preview, now);
+            run.setup = setup.view.clone();
+        }
         if pump(&mut run, &mut canned, server.poll(), now) {
             server.show(&run.canvas);
         }
@@ -252,11 +378,13 @@ fn unit(dir: std::path::PathBuf) -> std::io::Result<()> {
     let mut inputs = Inputs::open(Path::new("/dev/input"))?;
     let (beeper, tones) = (Beeper::open(), Tones::default());
     let start = std::time::Instant::now();
-    // Signed in when the credentials are saved; M4's setup page will save them.
+    // Signed in when the credentials are saved, by the setup page.
     let saved = credentials::load(&dir);
     let mut run = Runner::new(App::new(saved.is_some(), screen_off::load(&screen_off::path(&dir)), 0));
-    let mut backend = saved
-        .map(|c| Worker::spawn(spotify::client::Client::new(spotify::client::Endpoints::spotify()), c, dir.clone()));
+    let spawn = |c| Worker::spawn(spotify::client::Client::new(spotify::client::Endpoints::spotify()), c, dir.clone());
+    let mut backend = saved.map(spawn);
+    let network = Network { dir: dir.clone() };
+    let mut setup = Setup::default();
     // Spotify's logo is put on the unit by hand, never kept in this repository.
     run.logo = load_logo(&dir.join("logo.png"));
     eprintln!("spotify: started");
@@ -266,6 +394,15 @@ fn unit(dir: std::path::PathBuf) -> std::io::Result<()> {
         let now = start.elapsed().as_millis() as u64;
         if pump(&mut run, &mut backend, got, now) {
             fb.show(&run.canvas);
+        }
+        // The phone's sign-in: the server runs while the screen asks for it.
+        if let Some(credentials) = setup.step(&run.front.app, &network, now) {
+            run.front.app.signed_in_now(now);
+            backend = Some(spawn(credentials));
+        }
+        if run.setup != setup.view {
+            run.setup = setup.view.clone();
+            run.last = None;
         }
         let l = run.front.app.light(now);
         if light != Some(l) {
@@ -305,7 +442,7 @@ fn main() -> std::io::Result<()> {
     }
     let args: Vec<String> = std::env::args().collect();
     let logo = args.iter().position(|a| a == "--logo").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
-    simulate(logo)
+    simulate(logo, args.iter().any(|a| a == "--setup"))
 }
 
 #[cfg(test)]
@@ -364,6 +501,177 @@ mod tests {
         let mut none: Option<spotify::worker::Worker> = None;
         none.send(Sent { id: 1, request: Request::Poll }, 0);
         assert!(none.replies(0).is_empty());
+    }
+
+    /// A stand-in for Spotify's account host: answers every request with tokens.
+    fn fake_accounts() -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                use std::io::{Read, Write};
+                let mut buf = Vec::new();
+                let mut byte = [0u8; 1];
+                while !buf.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap_or(0) == 1 {
+                    buf.push(byte[0]);
+                }
+                let head = String::from_utf8_lossy(&buf).to_lowercase();
+                let length: usize = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:"))
+                    .and_then(|v| v.trim().parse().ok())
+                    .unwrap_or(0);
+                let mut body = vec![0u8; length];
+                let _ = stream.read_exact(&mut body);
+                let json = r#"{"access_token":"A","expires_in":3600,"refresh_token":"R"}"#;
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{json}",
+                    json.len()
+                );
+            }
+        });
+        base
+    }
+
+    struct Fake {
+        address: std::cell::Cell<Option<std::net::Ipv4Addr>>,
+        starts: std::cell::Cell<usize>,
+        taken: std::cell::Cell<bool>,
+        accounts: String,
+        dir: std::path::PathBuf,
+    }
+
+    impl Fake {
+        fn new(dir: &std::path::Path) -> Fake {
+            Fake {
+                address: std::cell::Cell::new(Some(std::net::Ipv4Addr::new(192, 168, 0, 3))),
+                starts: std::cell::Cell::new(0),
+                taken: std::cell::Cell::new(false),
+                accounts: fake_accounts(),
+                dir: dir.to_path_buf(),
+            }
+        }
+    }
+
+    impl Launcher for Fake {
+        fn address(&self) -> Option<std::net::Ipv4Addr> {
+            self.address.get()
+        }
+        fn start(&self, address: std::net::Ipv4Addr) -> std::io::Result<SetupServer> {
+            self.starts.set(self.starts.get() + 1);
+            if self.taken.get() {
+                return Err(std::io::ErrorKind::AddrInUse.into());
+            }
+            let client = spotify::client::Client::new(spotify::client::Endpoints {
+                api: self.accounts.clone(),
+                accounts: self.accounts.clone(),
+                require_https: false,
+            });
+            SetupServer::start(spotify::http::Config {
+                bind: "127.0.0.1:0".into(),
+                address,
+                client,
+                dir: self.dir.clone(),
+                saved_client_id: None,
+                read_timeout: std::time::Duration::from_secs(2),
+            })
+        }
+    }
+
+    fn http(port: u16, raw: &str) -> String {
+        use std::io::{Read, Write};
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        s.write_all(raw.as_bytes()).unwrap();
+        let mut out = String::new();
+        let _ = s.read_to_string(&mut out);
+        out
+    }
+
+    #[test]
+    fn setup_starts_with_the_screen_and_stops_without_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = Fake::new(dir.path());
+        let mut app = App::new(false, Some(60_000), 0);
+        let mut setup = Setup::default();
+        assert!(setup.step(&app, &fake, 0).is_none());
+        assert!(matches!(setup.view, Some(draw::SetupView::Qr(_))));
+        assert!(setup.step(&app, &fake, 100).is_none());
+        assert_eq!(fake.starts.get(), 1, "started once, not every round");
+        let port = setup.server.as_ref().unwrap().port();
+        app.signed_in_now(200);
+        assert!(setup.step(&app, &fake, 300).is_none());
+        assert!(setup.server.is_none() && setup.view.is_none());
+        let end = std::time::Instant::now() + std::time::Duration::from_millis(500);
+        while std::net::TcpListener::bind(("127.0.0.1", port)).is_err() {
+            assert!(std::time::Instant::now() < end, "the port is still taken");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn a_signed_in_app_starts_no_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = Fake::new(dir.path());
+        let app = App::new(true, Some(60_000), 0);
+        let mut setup = Setup::default();
+        setup.step(&app, &fake, 0);
+        assert_eq!(fake.starts.get(), 0);
+        assert!(setup.view.is_none());
+    }
+
+    #[test]
+    fn no_wifi_gives_a_message_and_no_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = Fake::new(dir.path());
+        fake.address.set(None);
+        let app = App::new(false, Some(60_000), 0);
+        let mut setup = Setup::default();
+        setup.step(&app, &fake, 0);
+        assert_eq!(setup.view, Some(draw::SetupView::Message("Connect to Wi-Fi to set up")));
+        assert_eq!(fake.starts.get(), 0);
+        fake.address.set(Some(std::net::Ipv4Addr::new(10, 0, 0, 7)));
+        setup.step(&app, &fake, 100);
+        assert_eq!(fake.starts.get(), 0, "not tried again at once");
+        setup.step(&app, &fake, RETRY_MS);
+        assert_eq!(fake.starts.get(), 1);
+        assert!(matches!(setup.view, Some(draw::SetupView::Qr(_))));
+    }
+
+    #[test]
+    fn a_taken_port_gives_a_message() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = Fake::new(dir.path());
+        fake.taken.set(true);
+        let app = App::new(false, Some(60_000), 0);
+        let mut setup = Setup::default();
+        setup.step(&app, &fake, 0);
+        assert_eq!(setup.view, Some(draw::SetupView::Message("Can't start setup. Port 8480 is in use.")));
+        assert!(setup.server.is_none());
+    }
+
+    #[test]
+    fn a_finished_sign_in_signs_the_app_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = Fake::new(dir.path());
+        let mut app = App::new(false, Some(60_000), 0);
+        let mut setup = Setup::default();
+        setup.step(&app, &fake, 0);
+        let server = setup.server.as_ref().unwrap();
+        let (port, url) = (server.port(), server.url());
+        let k = url.rsplit("k=").next().unwrap();
+        let form = format!("k={k}&client_id=0123456789abcdef0123456789abcdef");
+        let start = http(port, &format!("POST /start HTTP/1.1\r\nContent-Length: {}\r\n\r\n{form}", form.len()));
+        let location = start.lines().find_map(|l| l.strip_prefix("Location: ")).expect("a redirect");
+        let state = location.rsplit("state=").next().unwrap().to_string();
+        let done = http(port, &format!("GET /callback?code=CODE&state={state} HTTP/1.1\r\n\r\n"));
+        assert!(done.starts_with("HTTP/1.1 200"), "{done}");
+        let credentials = setup.step(&app, &fake, 100).expect("the sign-in finished");
+        assert_eq!(credentials.refresh_token, "R");
+        app.signed_in_now(100);
+        app.tick(100);
+        assert_eq!(app.screen(), spotify::app::Screen::Starting);
+        assert!(setup.server.is_none());
     }
 
     #[test]
