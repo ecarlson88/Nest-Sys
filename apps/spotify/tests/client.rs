@@ -241,3 +241,9 @@ fn a_trade_with_no_network_is_offline() {
     let c = Client::new(endpoints(&dead_base()));
     assert_eq!(c.exchange_code("c", "x", "v").unwrap_err(), Outcome::Failed(Problem::Offline));
 }
+
+#[test]
+fn the_accounts_base_is_readable() {
+    let mock = Mock::always(200, "");
+    assert_eq!(client(&mock).accounts(), mock.base);
+}

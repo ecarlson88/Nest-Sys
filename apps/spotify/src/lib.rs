@@ -7,6 +7,7 @@ pub mod art;
 pub mod client;
 pub mod credentials;
 pub mod draw;
+pub mod http;
 pub mod layout;
 pub mod net;
 pub mod player;

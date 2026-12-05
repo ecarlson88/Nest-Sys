@@ -79,6 +79,11 @@ impl Client {
         Client { agent: ureq::Agent::new_with_config(config), endpoints }
     }
 
+    /// Where Spotify's account pages are, without a trailing slash.
+    pub fn accounts(&self) -> &str {
+        &self.endpoints.accounts
+    }
+
     /// `POST <accounts>/api/token`: the refresh grant with the Client ID (PKCE needs no secret).
     pub fn refresh(&self, client_id: &str, refresh_token: &str) -> Result<Token, Outcome> {
         self.token_request(&[

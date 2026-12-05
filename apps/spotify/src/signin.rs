@@ -18,6 +18,20 @@ pub const ATTEMPT_MS: u64 = 600_000;
 /// Fresh random bytes: the real one reads /dev/urandom, tests give fixed ones.
 pub type Random = dyn FnMut(&mut [u8]);
 
+/// Random bytes from the system. A sign-in cannot be made safe without them, so
+/// when they cannot be had this stops the thread, which the caller checks for
+/// first with `system_random_works`.
+pub fn system_random(bytes: &mut [u8]) {
+    use std::io::Read;
+    std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(bytes)).expect("the system's random bytes");
+}
+
+/// Whether `system_random` can be had here.
+pub fn system_random_works() -> bool {
+    use std::io::Read;
+    std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut [0u8; 1])).is_ok()
+}
+
 /// The most a `state` may be (the relay's `STATE_MAX`).
 const STATE_MAX: usize = 128;
 /// The most a code from Spotify may be.
@@ -164,6 +178,11 @@ impl SignIn {
         format!("http://{}:{PORT}/setup?k={}", self.address, self.key)
     }
 
+    /// The one-time key in the setup URL.
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
     pub fn key_ok(&self, k: &str) -> bool {
         same(&self.key, k)
     }
@@ -273,6 +292,18 @@ mod tests {
         let url = s.start(&k, ID, ACCOUNTS, now_ms, &mut random).unwrap();
         let state = param(&url, "state").to_string();
         (s, url, state)
+    }
+
+    #[test]
+    fn the_key_is_readable_and_the_system_random_is_random() {
+        let mut random = counting();
+        let s = SignIn::new(HOME, &mut random);
+        assert_eq!(s.key(), "000102030405060708090a0b");
+        let (mut a, mut b) = ([0u8; 16], [0u8; 16]);
+        system_random(&mut a);
+        system_random(&mut b);
+        assert_ne!(a, b);
+        assert_ne!(a, [0u8; 16]);
     }
 
     #[test]
