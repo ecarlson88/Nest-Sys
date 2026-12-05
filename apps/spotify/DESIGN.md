@@ -132,3 +132,21 @@ As the approved mockup (v3), in face pixels on the 480 circle:
   volume ring around the edge, the Volume control filled green.
 - Logo screens: `logo.png` from the app's folder, 160 px across at y 200, or
   the word "Spotify"; their message from y 290.
+
+## Sign-in as built (M4)
+
+- The setup screen shows a QR code of `http://<unit address>:8480/setup?k=<key>`
+  (a 24-hex one-time key made when the server starts). With no private
+  address it shows "Connect to Wi-Fi to set up"; with port 8480 taken, "Can't
+  start setup. Port 8480 is in use." Either is tried again every 5 s.
+- The server is one thread, one connection at a time: request head at most
+  8 KiB, body 2 KiB, 5 s in all, with a CSP and no referrer. It runs while
+  the screen asks for setup (not signed in, or Spotify refused the saved
+  sign-in) and stops once signed in.
+- `GET /setup?k=` is the form; `POST /start` takes the Client ID (32 hex) and
+  the key, makes the PKCE verifier and a `state` (nonce and the unit's
+  address, as the relay page reads it) and answers 303 to Spotify. One
+  attempt at a time, good for 10 minutes. `GET /callback` checks `state`,
+  trades the code for tokens, saves `credentials.json` and ends setup.
+- Tokens, codes, the verifier and the key never reach logs or pages. The Client
+  ID is not secret and is filled into the form when one is saved.

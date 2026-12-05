@@ -202,3 +202,48 @@ fn a_429_on_art_is_a_429() {
     let out = send(&client(&mock), Request::Art(format!("{}/a.jpg", mock.base)));
     assert_eq!(out, Outcome::RateLimited { retry_after_ms: 30_000 });
 }
+
+#[test]
+fn a_code_is_traded_with_the_verifier_and_no_secret() {
+    let mock = Mock::always(200, r#"{"access_token":"A","expires_in":3600,"refresh_token":"R"}"#);
+    let token = client(&mock).exchange_code("cid", "CODE", "VERIFIER").unwrap();
+    assert_eq!((token.access.as_str(), token.refresh.as_deref()), ("A", Some("R")));
+    let r = &mock.requests()[0];
+    assert_eq!((r.method.as_str(), r.path.as_str()), ("POST", "/api/token"));
+    assert_eq!(r.header("authorization"), None);
+    let body = String::from_utf8(r.body.clone()).unwrap();
+    for part in [
+        "grant_type=authorization_code",
+        "code=CODE",
+        "redirect_uri=https%3A%2F%2Fecarlson88.github.io%2FNest-Sys%2Fspotify%2Fcallback%2F",
+        "client_id=cid",
+        "code_verifier=VERIFIER",
+    ] {
+        assert!(body.contains(part), "{part} in {body}");
+    }
+    assert!(!body.contains("client_secret"));
+}
+
+#[test]
+fn a_trade_without_a_refresh_token_is_a_server_problem() {
+    let mock = Mock::always(200, r#"{"access_token":"A","expires_in":3600}"#);
+    assert_eq!(client(&mock).exchange_code("c", "x", "v").unwrap_err(), Outcome::Failed(Problem::Server));
+}
+
+#[test]
+fn a_refused_code_is_sign_in_expired() {
+    let mock = Mock::always(400, r#"{"error":"invalid_grant","error_description":"Invalid authorization code"}"#);
+    assert_eq!(client(&mock).exchange_code("c", "x", "v").unwrap_err(), Outcome::SignInExpired);
+}
+
+#[test]
+fn a_trade_with_no_network_is_offline() {
+    let c = Client::new(endpoints(&dead_base()));
+    assert_eq!(c.exchange_code("c", "x", "v").unwrap_err(), Outcome::Failed(Problem::Offline));
+}
+
+#[test]
+fn the_accounts_base_is_readable() {
+    let mock = Mock::always(200, "");
+    assert_eq!(client(&mock).accounts(), mock.base);
+}

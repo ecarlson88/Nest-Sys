@@ -528,6 +528,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "qrcodegen"
+version = "1.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4339fc7a1021c9c1621d87f5e3505f2805c8c105420ba2f2a4df86814590c142"
+
+[[package]]
 name = "qsys"
 version = "0.1.0"
 dependencies = [
@@ -720,8 +726,11 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 name = "spotify"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "nest-ui",
+ "qrcodegen",
  "serde_json",
+ "sha2",
  "tempfile",
  "ureq",
  "zune-jpeg",
