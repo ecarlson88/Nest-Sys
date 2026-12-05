@@ -81,9 +81,33 @@ impl Client {
 
     /// `POST <accounts>/api/token`: the refresh grant with the Client ID (PKCE needs no secret).
     pub fn refresh(&self, client_id: &str, refresh_token: &str) -> Result<Token, Outcome> {
+        self.token_request(&[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh_token),
+            ("client_id", client_id),
+        ])
+    }
+
+    /// `POST <accounts>/api/token`: the code from a sign-in, with its PKCE verifier. Spotify
+    /// must send a refresh token with it: without one there is nothing to keep.
+    pub fn exchange_code(&self, client_id: &str, code: &str, verifier: &str) -> Result<Token, Outcome> {
+        let token = self.token_request(&[
+            ("grant_type", "authorization_code"),
+            ("code", code),
+            ("redirect_uri", crate::signin::REDIRECT_URI),
+            ("client_id", client_id),
+            ("code_verifier", verifier),
+        ])?;
+        if token.refresh.is_none() {
+            return Err(Outcome::Failed(Problem::Server));
+        }
+        Ok(token)
+    }
+
+    fn token_request(&self, form: &[(&str, &str)]) -> Result<Token, Outcome> {
         let url = format!("{}/api/token", self.endpoints.accounts);
-        let form = [("grant_type", "refresh_token"), ("refresh_token", refresh_token), ("client_id", client_id)];
-        let mut response = self.agent.post(&url).send_form(form).map_err(|_| Outcome::Failed(Problem::Offline))?;
+        let mut response =
+            self.agent.post(&url).send_form(form.iter().copied()).map_err(|_| Outcome::Failed(Problem::Offline))?;
         let status = response.status().as_u16();
         let retry_after = retry_after(&response);
         let body = read_limited(response.body_mut(), JSON_MAX_BYTES).map_err(|e| failed(&e))?;
