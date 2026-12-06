@@ -1,19 +1,24 @@
 //! The launcher's screen as state: what is shown and what the ring and
 //! click do, with no drawing and no devices, so that it can be tested.
 //!
-//! The list holds the installed apps, then Settings and Info. The ring
-//! moves through it, a click opens what is in the middle: an app is
+//! The list holds the installed apps, then Get apps, Settings and Info. The
+//! ring moves through it, a click opens what is in the middle: an app is
 //! started (handle returns [`Action::Launch`]; the front end runs it and
 //! calls [`Home::returned`] when it ends). The list does not wrap; a turn
-//! past an end bumps. Settings holds the launcher's brightness, how soon
-//! its screen goes off and the time zone; a hold leaves Settings or Info for the list.
-//! With no input for the Settings' time, the screen goes off; the next
-//! input only wakes it.
+//! past an end bumps. Get apps lists the catalog's apps ([`Shelf`]); a click
+//! opens one, and a click on its page installs, updates or removes it
+//! ([`Action::Work`], for the front end's worker). Settings holds the
+//! launcher's brightness, how soon its screen goes off and the time zone; a
+//! hold leaves a page for the list. With no input for the Settings' time,
+//! the screen goes off, unless Get apps is at work; the next input only
+//! wakes it.
 
 use nest_ui::input::{Event, ListGear};
 use nest_ui::Sound;
 
 use crate::catalog::Catalog;
+use crate::getapps::Command;
+use crate::shelf::{Can, Shelf};
 use crate::state::{clamp_brightness, ScreenOff, State, BRIGHTNESS_STEP};
 use crate::time::Found;
 use crate::zones;
@@ -28,6 +33,7 @@ pub const NOTICE_MS: u64 = 6_000;
 pub enum Entry {
     /// An app, by its place in the catalog.
     App(usize),
+    GetApps,
     Settings,
     Info,
 }
@@ -51,6 +57,15 @@ pub enum Mode {
         editing: bool,
     },
     Info,
+    /// Get apps' list: its rows ([`Shelf::rows`]), then Back.
+    GetApps {
+        row: usize,
+    },
+    /// One app of Get apps, by id. `confirm`: Remove was clicked once.
+    GetApp {
+        id: String,
+        confirm: bool,
+    },
     /// A message over the list (an app that failed), until a click or
     /// `until_ms`.
     Notice {
@@ -65,6 +80,8 @@ pub enum Mode {
 pub enum Action {
     /// Start the app at this place in the catalog.
     Launch(usize),
+    /// Give this to the Get apps worker.
+    Work(Command),
 }
 
 /// How an app ended.
@@ -79,6 +96,7 @@ pub enum Outcome {
 pub struct Home {
     pub catalog: Catalog,
     pub state: State,
+    pub shelf: Shelf,
     /// The entry in the middle of the list.
     pub focus: usize,
     pub mode: Mode,
@@ -104,6 +122,7 @@ impl Home {
         Home {
             catalog,
             state,
+            shelf: Shelf::default(),
             focus,
             mode: Mode::List,
             info: Vec::new(),
@@ -119,7 +138,7 @@ impl Home {
 
     pub fn entries(&self) -> Vec<Entry> {
         let mut e: Vec<Entry> = (0..self.catalog.apps.len()).map(Entry::App).collect();
-        e.extend([Entry::Settings, Entry::Info]);
+        e.extend([Entry::GetApps, Entry::Settings, Entry::Info]);
         e
     }
 
@@ -186,8 +205,9 @@ impl Home {
                 let same = self.catalog.apps.get(i).and_then(|a| catalog.index_of(&a.id));
                 same.unwrap_or_else(|| i.min(new.saturating_sub(1)))
             }
-            Entry::Settings => new,
-            Entry::Info => new + 1,
+            Entry::GetApps => new,
+            Entry::Settings => new + 1,
+            Entry::Info => new + 2,
         };
         self.catalog = catalog;
     }
@@ -228,6 +248,11 @@ impl Home {
                 }
                 None
             }
+            Mode::GetApps { row } => {
+                self.on_get_apps(ev, row);
+                None
+            }
+            Mode::GetApp { id, confirm } => self.on_get_app(ev, &id, confirm),
             Mode::Notice { .. } => {
                 if matches!(ev, Event::Click | Event::Hold) {
                     self.mode = Mode::List;
@@ -274,6 +299,10 @@ impl Home {
                         }
                         Some(Action::Launch(i))
                     }
+                    Entry::GetApps => {
+                        self.mode = Mode::GetApps { row: 0 };
+                        self.shelf.stale(now_ms).then_some(Action::Work(Command::Refresh))
+                    }
                     Entry::Settings => {
                         self.mode = Mode::Settings { row: 0, editing: false };
                         None
@@ -314,6 +343,66 @@ impl Home {
             Event::Hold => self.back_to_list(Entry::Settings),
             _ => {}
         }
+    }
+
+    fn on_get_apps(&mut self, ev: Event, row: usize) {
+        let rows = self.shelf.rows(&self.catalog);
+        // The rows, then Back.
+        let back = rows.len();
+        match ev {
+            Event::Turn(detents) => {
+                let steps = self.gear.feed(detents);
+                if steps == 0 {
+                    return;
+                }
+                let to = (row.min(back) as i64 + steps as i64).clamp(0, back as i64) as usize;
+                self.sounds.push(if to == row { Sound::End } else { Sound::Tick });
+                self.mode = Mode::GetApps { row: to };
+            }
+            Event::Click => {
+                self.sounds.push(Sound::Click);
+                match rows.get(row) {
+                    Some(r) => self.mode = Mode::GetApp { id: r.id.clone(), confirm: false },
+                    None => self.back_to_list(Entry::GetApps),
+                }
+            }
+            Event::Hold => self.back_to_list(Entry::GetApps),
+            _ => {}
+        }
+    }
+
+    fn on_get_app(&mut self, ev: Event, id: &str, confirm: bool) -> Option<Action> {
+        let rows = self.shelf.rows(&self.catalog);
+        let at = rows.iter().position(|r| r.id == id);
+        match ev {
+            Event::Turn(_) if confirm => self.mode = Mode::GetApp { id: id.to_owned(), confirm: false },
+            Event::Hold => self.mode = Mode::GetApps { row: at.unwrap_or(0) },
+            Event::Click => {
+                let Some(row) = at.map(|i| &rows[i]).filter(|_| self.shelf.job.is_none()) else {
+                    self.sounds.push(Sound::End);
+                    return None;
+                };
+                let command = match (&row.can, &row.entry) {
+                    (Can::Install | Can::Update, Some(entry)) => Command::Get(Box::new(entry.clone())),
+                    (Can::Remove, _) if confirm => Command::Remove(row.id.clone()),
+                    (Can::Remove, _) => {
+                        self.sounds.push(Sound::Click);
+                        self.mode = Mode::GetApp { id: id.to_owned(), confirm: true };
+                        return None;
+                    }
+                    _ => {
+                        self.sounds.push(Sound::End);
+                        return None;
+                    }
+                };
+                self.sounds.push(Sound::Click);
+                self.shelf.start(row, matches!(command, Command::Remove(_)));
+                self.mode = Mode::GetApp { id: id.to_owned(), confirm: false };
+                return Some(Action::Work(command));
+            }
+            _ => {}
+        }
+        None
     }
 
     /// Moves a setting `steps` choices; whether it moved.
@@ -372,6 +461,10 @@ impl Home {
                 changed = true;
             }
         }
+        if self.shelf.job.is_some() {
+            // The screen stays on while Get apps works.
+            self.last_input_ms = now_ms;
+        }
         if !self.asleep && self.state.screen_off.is_off(now_ms.saturating_sub(self.last_input_ms)) {
             self.asleep = true;
             self.mode = Mode::List;
@@ -402,6 +495,7 @@ mod tests {
             dir: PathBuf::from("/tmp"),
             problem: problem.map(str::to_owned),
             icon: None,
+            version: None,
         }
     }
 
@@ -419,7 +513,10 @@ mod tests {
     #[test]
     fn the_list_is_the_apps_then_settings_and_info_starting_on_the_last_app() {
         let h = home(State { last: Some("qsys".into()), ..State::default() });
-        assert_eq!(h.entries(), [Entry::App(0), Entry::App(1), Entry::App(2), Entry::Settings, Entry::Info]);
+        assert_eq!(
+            h.entries(),
+            [Entry::App(0), Entry::App(1), Entry::App(2), Entry::GetApps, Entry::Settings, Entry::Info]
+        );
         assert_eq!(h.focused(), Entry::App(1));
         assert_eq!(home(State::default()).focused(), Entry::App(0));
     }
@@ -486,7 +583,7 @@ mod tests {
     #[test]
     fn settings_change_brightness_and_screen_off_and_save_them() {
         let mut h = home(State { brightness: 90, ..State::default() });
-        h.handle(turn(3), 0);
+        h.handle(turn(4), 0);
         assert_eq!(h.focused(), Entry::Settings);
         h.handle(Event::Click, 0);
         assert_eq!(h.mode, Mode::Settings { row: 0, editing: false });
@@ -580,10 +677,10 @@ mod tests {
         h.reload(Catalog { apps: vec![app("avc", None), app("gone", Some("missing"))], skipped: vec![] });
         assert_eq!(h.focus, 1);
         assert_eq!(h.focused(), Entry::App(1));
-        h.focus = 3;
+        h.focus = 5;
         h.reload(Catalog { apps: vec![app("avc", None)], skipped: vec![] });
         assert_eq!(h.focused(), Entry::Info);
-        h.focus = 1;
+        h.focus = 2;
         h.reload(Catalog { apps: vec![app("avc", None), app("b", None)], skipped: vec![] });
         assert_eq!(h.focused(), Entry::Settings);
     }
@@ -598,12 +695,77 @@ mod tests {
         h.reload(Catalog { apps: vec![app("avc", None)], skipped: vec![] });
         assert_eq!(h.focused(), Entry::App(0));
         h.reload(Catalog::default());
-        assert_eq!(h.focused(), Entry::Settings);
+        assert_eq!(h.focused(), Entry::GetApps);
     }
 
     #[test]
     fn a_removed_last_app_is_not_started_at_boot() {
         let state = State { last: Some("gone".into()), ..State::default() };
         assert_eq!(state.boot_app(["a"]), None);
+    }
+
+    /// A catalog with `avc` 2.0 and `timer` 1.0, and `avc` 1.0 installed.
+    fn with_catalog() -> Home {
+        let entry = |id: &str, version: &str| {
+            serde_json::json!({ "id": id, "name": id.to_uppercase(), "version": version, "size": 10,
+                "url": format!("https://x.test/{id}.nestapp"), "sha256": "0".repeat(64) })
+        };
+        let json =
+            serde_json::json!({ "format": 1, "serial": 1, "apps": [entry("avc", "2.0"), entry("timer", "1.0")] });
+        let mut avc = app("avc", None);
+        avc.version = Some("1.0".into());
+        let mut h = Home::new(Catalog { apps: vec![avc], skipped: vec![] }, State::default(), 0);
+        h.shelf.published = Some(crate::package::published::Published::parse(json.to_string().as_bytes()).unwrap());
+        h
+    }
+
+    #[test]
+    fn opening_get_apps_fetches_unless_it_did_lately() {
+        let mut h = with_catalog();
+        h.handle(turn(1), 0);
+        assert_eq!(h.focused(), Entry::GetApps);
+        assert_eq!(h.handle(Event::Click, 1_000), Some(Action::Work(Command::Refresh)));
+        assert_eq!(h.mode, Mode::GetApps { row: 0 });
+        h.handle(Event::Hold, 1_000);
+        assert_eq!((h.mode.clone(), h.focused()), (Mode::List, Entry::GetApps));
+        h.shelf.report(crate::getapps::Report::Catalog(Err("Can't reach the server".into())));
+        assert_eq!(h.handle(Event::Click, 2_000), None, "tried a moment ago");
+    }
+
+    #[test]
+    fn an_app_is_installed_from_its_page_and_the_screen_stays_on_meanwhile() {
+        let mut h = with_catalog();
+        h.state.screen_off = ScreenOff::After(30);
+        h.mode = Mode::GetApps { row: 0 };
+        h.handle(turn(1), 0);
+        h.handle(Event::Click, 0);
+        assert_eq!(h.mode, Mode::GetApp { id: "timer".into(), confirm: false });
+        let Some(Action::Work(Command::Get(entry))) = h.handle(Event::Click, 0) else { panic!("{:?}", h.mode) };
+        assert_eq!(entry.id.as_str(), "timer");
+        assert_eq!(h.shelf.job.as_ref().map(|job| job.id.as_str()), Some("timer"));
+        assert_eq!(h.handle(Event::Click, 0), None, "one job at a time");
+        h.tick(120_000);
+        assert!(!h.asleep);
+        h.shelf.report(crate::getapps::Report::Done { id: "timer".into(), result: Ok("1.0".into()) });
+        h.handle(Event::Hold, 120_000);
+        assert_eq!(h.mode, Mode::GetApps { row: 1 });
+        h.handle(Event::Hold, 120_000);
+        assert_eq!(h.focused(), Entry::GetApps);
+    }
+
+    #[test]
+    fn an_update_is_one_click_and_a_remove_two() {
+        let mut h = with_catalog();
+        h.mode = Mode::GetApp { id: "avc".into(), confirm: false };
+        assert!(matches!(h.handle(Event::Click, 0), Some(Action::Work(Command::Get(_)))));
+        h.shelf.report(crate::getapps::Report::Done { id: "avc".into(), result: Ok("2.0".into()) });
+        h.catalog.apps[0].version = Some("2.0".into());
+        assert_eq!(h.handle(Event::Click, 0), None);
+        assert_eq!(h.mode, Mode::GetApp { id: "avc".into(), confirm: true });
+        h.handle(turn(1), 0);
+        assert_eq!(h.mode, Mode::GetApp { id: "avc".into(), confirm: false }, "a turn takes it back");
+        h.handle(Event::Click, 0);
+        assert_eq!(h.handle(Event::Click, 0), Some(Action::Work(Command::Remove("avc".into()))));
+        assert!(h.shelf.job.as_ref().is_some_and(|job| job.removing));
     }
 }

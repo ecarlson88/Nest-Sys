@@ -34,6 +34,8 @@ pub struct App {
     /// Its picture for the list (`icon.png` in its folder, if it can be
     /// read); without one the list shows its initials.
     pub icon: Option<Arc<Image>>,
+    /// Its version, as its `app.json` gives it (installed from a package).
+    pub version: Option<String>,
 }
 
 /// What was found in the apps folder.
@@ -117,7 +119,8 @@ fn read_app(id: &str, dir: &Path, programs: &Path, check_exec: bool) -> Result<A
         Some(other) => return Err(format!("app.json: \"args\" should be a list, not {other}")),
     };
     let problem = (check_exec && !exec.is_file()).then(|| format!("{} is not installed", exec.display()));
-    Ok(App { id: id.to_owned(), name, exec, args, dir: dir.to_owned(), problem, icon: read_icon(id, dir) })
+    let version = v.get("version").and_then(Value::as_str).map(str::to_owned);
+    Ok(App { id: id.to_owned(), name, exec, args, dir: dir.to_owned(), problem, icon: read_icon(id, dir), version })
 }
 
 #[cfg(test)]
@@ -198,6 +201,7 @@ mod tests {
         std::fs::write(programs.join("hello/bin/hello"), "").unwrap();
         let c = Catalog::load(&dir, &programs, true);
         assert_eq!(c.apps[0].exec, programs.join("hello/bin/hello"));
+        assert_eq!(c.apps[0].version.as_deref(), Some("1"));
         assert_eq!(c.apps[0].problem, None);
     }
 

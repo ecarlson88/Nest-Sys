@@ -4,6 +4,7 @@
 //!
 //!     cargo run -p launcher --bin launcher-sim -- [--apps DIR]
 //!         [--state FILE] [--listen 127.0.0.1:8480]
+//!         [--catalog DIR [--trust PUBKEYFILE]]
 //!
 //! then open http://127.0.0.1:8480. The apps come from --apps (by default
 //! the examples in crates/launcher/sim-apps). Their programs are the
@@ -11,13 +12,21 @@
 //! to quit back to the list, as a real app does. Like the unit, it starts
 //! the app last used; the state is kept in --state (by default in the
 //! system's temporary folder).
+//!
+//! Get apps fetches the published catalog, or with --catalog reads
+//! `catalog.json`, `catalog.sig` and the packages from a folder, trusting
+//! the --trust key besides the built-in ones. It installs into --apps:
+//! give it a copy, not the repository's sim-apps.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use launcher::catalog::Catalog;
+use launcher::getapps::{self, Fetch, Folder, Https, Paths, Worker};
 use launcher::home::{Action, Home, Outcome};
+use launcher::package::keys;
+use launcher::package::store::Layout;
 use launcher::state::State;
 use launcher::Launcher;
 use nest_ui::canvas::{Canvas, Weight, FACE};
@@ -29,6 +38,8 @@ struct Args {
     apps: PathBuf,
     state: PathBuf,
     listen: String,
+    catalog: Option<PathBuf>,
+    trust: Vec<String>,
 }
 
 fn parse() -> Result<Args, String> {
@@ -36,6 +47,8 @@ fn parse() -> Result<Args, String> {
         apps: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("sim-apps"),
         state: std::env::temp_dir().join("launcher-sim-state.json"),
         listen: "127.0.0.1:8480".into(),
+        catalog: None,
+        trust: Vec::new(),
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
@@ -44,14 +57,32 @@ fn parse() -> Result<Args, String> {
             "--apps" => a.apps = value()?.into(),
             "--state" => a.state = value()?.into(),
             "--listen" => a.listen = value()?,
+            "--catalog" => a.catalog = Some(value()?.into()),
+            "--trust" => a.trust.push(value()?),
             s => {
                 return Err(format!(
-                    "unknown option {s}; usage: launcher-sim [--apps DIR] [--state FILE] [--listen ADDR]"
+                    "unknown option {s}; usage: launcher-sim [--apps DIR] [--state FILE] [--listen ADDR] \
+                     [--catalog DIR [--trust PUBKEYFILE]]"
                 ))
             }
         }
     }
     Ok(a)
+}
+
+/// The built-in trusted keys, then those in the `--trust` files.
+fn trusted(files: &[String]) -> Result<Vec<ed25519_dalek::VerifyingKey>, String> {
+    let mut trusted = keys::trusted();
+    for file in files {
+        let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+        trusted.push(keys::verifying_key(&text).map_err(|e| format!("{file}: {e}"))?);
+    }
+    Ok(trusted)
+}
+
+/// When the apps last changed: the time of `.changed`, if it is there.
+fn changed_at(layout: &Layout) -> Option<SystemTime> {
+    std::fs::metadata(layout.changed()).and_then(|m| m.modified()).ok()
 }
 
 /// An app as the simulator runs it: its name until a long hold quits it.
@@ -127,7 +158,33 @@ fn run(a: Args) -> std::io::Result<()> {
         vec![("Launcher".into(), env!("CARGO_PKG_VERSION").into()), ("Apps".into(), a.apps.display().to_string())];
     let mut app = boot.and_then(|id| launcher.home.catalog.index_of(&id)).map(|i| start(&mut launcher, i));
     let mut canvas = Canvas::new(FACE);
+
+    let layout = Layout { apps: a.apps.clone(), programs: a.apps.join(".programs") };
+    let paths = Paths::of(&layout);
+    let trusted = trusted(&a.trust).map_err(std::io::Error::other)?;
+    launcher.home.shelf.published = getapps::kept(&paths, &trusted);
+    let fetch: Box<dyn Fetch + Send> = match &a.catalog {
+        Some(folder) => Box::new(Folder(folder.clone())),
+        None => Box::new(Https),
+    };
+    let worker = Worker::spawn(fetch, paths, layout.clone(), trusted, SystemTime::now);
+    let mut changed = changed_at(&layout);
+    let mut rechecked = Instant::now();
     loop {
+        while let Some(report) = worker.try_recv() {
+            launcher.report(report);
+        }
+        if let Some(command) = launcher.due_fetch() {
+            worker.send(command);
+        }
+        if rechecked.elapsed() >= Duration::from_secs(1) {
+            rechecked = Instant::now();
+            let now = changed_at(&layout);
+            if now != changed {
+                changed = now;
+                launcher.reload(Catalog::load(&a.apps, &layout.programs, false));
+            }
+        }
         let inputs = server.poll();
         if let Some(s) = &mut app {
             let quit = inputs.into_iter().any(|i| s.input(i)) || s.tick();
@@ -145,9 +202,13 @@ fn run(a: Args) -> std::io::Result<()> {
             for input in inputs {
                 launcher.input(input);
             }
-            if let Some(Action::Launch(i)) = launcher.take_action() {
-                app = Some(start(&mut launcher, i));
-                continue;
+            match launcher.take_action() {
+                Some(Action::Launch(i)) => {
+                    app = Some(start(&mut launcher, i));
+                    continue;
+                }
+                Some(Action::Work(command)) => worker.send(command),
+                None => {}
             }
             if launcher.step() {
                 server.show(&launcher.canvas);

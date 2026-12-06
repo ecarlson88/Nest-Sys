@@ -313,6 +313,112 @@ fn download_and_install(
     Ok(installed)
 }
 
+/// What the screen asks of the worker.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Command {
+    Refresh,
+    Get(Box<Entry>),
+    Remove(String),
+}
+
+/// What the worker tells the screen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Report {
+    /// A fetch ended: the catalog, or why not.
+    Catalog(std::result::Result<Published, String>),
+    /// Bytes of `id`'s package downloaded so far.
+    Progress { id: String, done: u64 },
+    /// `id`'s package is downloaded and being installed.
+    Installing(String),
+    /// A get or remove ended: what was done, or why not.
+    Done { id: String, result: std::result::Result<String, String> },
+}
+
+/// The thread that fetches, downloads, installs and removes, one thing at a
+/// time, so the screen's loop never waits on the network or the disk.
+pub struct Worker {
+    commands: std::sync::mpsc::Sender<Command>,
+    reports: std::sync::mpsc::Receiver<Report>,
+}
+
+/// The least time between two progress reports.
+const PROGRESS_EVERY: Duration = Duration::from_millis(150);
+
+impl Worker {
+    pub fn spawn(
+        fetch: Box<dyn Fetch + Send>,
+        paths: Paths,
+        layout: Layout,
+        trusted: Vec<VerifyingKey>,
+        clock: fn() -> SystemTime,
+    ) -> Worker {
+        let (commands, inbox) = std::sync::mpsc::channel::<Command>();
+        let (outbox, reports) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for command in inbox {
+                let report = match command {
+                    Command::Refresh => {
+                        Report::Catalog(refresh(fetch.as_ref(), &paths, &trusted, clock()).map_err(|e| e.to_string()))
+                    }
+                    Command::Get(entry) => {
+                        let id = entry.id.to_string();
+                        let mut last = std::time::Instant::now();
+                        let mut progress = |done: u64| {
+                            if done == entry.size || last.elapsed() >= PROGRESS_EVERY {
+                                last = std::time::Instant::now();
+                                let _ = outbox.send(Report::Progress { id: id.clone(), done });
+                                if done == entry.size {
+                                    let _ = outbox.send(Report::Installing(id.clone()));
+                                }
+                            }
+                        };
+                        let result = get(fetch.as_ref(), &paths, &layout, &entry, &trusted, &mut progress)
+                            .map(|installed| installed.version)
+                            .map_err(|e| e.to_string());
+                        Report::Done { id, result }
+                    }
+                    Command::Remove(id) => {
+                        let result = store::remove(&layout, &id, false).map(|()| String::new()).map_err(|e| e.0);
+                        Report::Done { id, result }
+                    }
+                };
+                if outbox.send(report).is_err() {
+                    return;
+                }
+            }
+        });
+        Worker { commands, reports }
+    }
+
+    pub fn send(&self, command: Command) {
+        let _ = self.commands.send(command);
+    }
+
+    /// The next report, if one is waiting.
+    pub fn try_recv(&self) -> Option<Report> {
+        self.reports.try_recv().ok()
+    }
+}
+
+/// A folder standing in for the server, for the simulator: a URL is
+/// answered with the file in the folder named as the URL's last part.
+pub struct Folder(pub PathBuf);
+
+impl Fetch for Folder {
+    fn fetch(
+        &self,
+        url: &str,
+        max: u64,
+        _timeout: Duration,
+        out: &mut dyn Write,
+        progress: &mut dyn FnMut(u64),
+    ) -> Result<u64> {
+        let name = url.rsplit('/').next().unwrap_or(url);
+        let mut file = File::open(self.0.join(name)).map_err(|_| Error(NOT_FOUND.into()))?;
+        copy_limited(&mut file, max, out, progress)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
@@ -500,6 +606,45 @@ mod tests {
         fake.bodies.insert(entry.url.clone(), unsigned);
         assert!(get(&fake, &paths, &layout, &entry, &[key().verifying_key()], &mut |_| {}).is_err());
         assert!(!layout.programs.join("hello").exists());
+    }
+
+    #[test]
+    fn the_worker_fetches_installs_and_removes_in_turn() {
+        let (_dir, layout, paths) = layout();
+        let (fake, catalog) = server("1.0", 1);
+        let folder = tempfile::tempdir().unwrap();
+        for (url, body) in &fake.bodies {
+            fs::write(folder.path().join(url.rsplit('/').next().unwrap()), body).unwrap();
+        }
+        let worker = Worker::spawn(
+            Box::new(Folder(folder.path().to_path_buf())),
+            paths,
+            layout.clone(),
+            vec![key().verifying_key()],
+            now,
+        );
+        worker.send(Command::Refresh);
+        worker.send(Command::Get(Box::new(catalog.apps[0].clone())));
+        worker.send(Command::Remove("hello".into()));
+        let mut reports = Vec::new();
+        while reports.len() < 20 {
+            match worker.reports.recv_timeout(Duration::from_secs(10)) {
+                Ok(report @ Report::Done { .. }) if reports.iter().any(|r| matches!(r, Report::Done { .. })) => {
+                    reports.push(report);
+                    break;
+                }
+                Ok(report) => reports.push(report),
+                Err(e) => panic!("{e}: {reports:?}"),
+            }
+        }
+        assert_eq!(reports[0], Report::Catalog(Ok(catalog.clone())));
+        let size = catalog.apps[0].size;
+        assert!(reports.contains(&Report::Progress { id: "hello".into(), done: size }), "{reports:?}");
+        assert!(reports.contains(&Report::Installing("hello".into())));
+        let done: Vec<&Report> = reports.iter().filter(|r| matches!(r, Report::Done { .. })).collect();
+        assert_eq!(done[0], &Report::Done { id: "hello".into(), result: Ok("1.0".into()) });
+        assert_eq!(done[1], &Report::Done { id: "hello".into(), result: Ok(String::new()) });
+        assert!(!layout.apps.join("hello").exists());
     }
 
     #[test]

@@ -7,6 +7,7 @@ use nest_ui::canvas::{mix, Canvas, Weight};
 use nest_ui::look::{dots, drum, edge, status, Motion, ACCENT, BG, C, DIM, DIM2, EDIT, FG, RED, TRACK};
 
 use crate::home::{Entry, Home, Mode, Row, BUMP_MS, ROWS};
+use crate::shelf::{Can, Row as ShelfRow};
 use crate::time::From;
 
 /// How far apart the list's icons sit, centre to centre.
@@ -48,6 +49,8 @@ fn draw(home: &Home, canvas: &mut Canvas, m: &mut Motion) {
         Mode::List => list(home, canvas, m),
         Mode::Settings { row, editing } => settings(home, *row, *editing, canvas, m),
         Mode::Info => info(home, canvas),
+        Mode::GetApps { row } => get_apps(home, *row, canvas, m),
+        Mode::GetApp { id, confirm } => get_app(home, id, *confirm, canvas),
         Mode::Notice { title, detail, .. } => {
             status(canvas, title, detail);
             hint(canvas, 400.0, "Click to go back");
@@ -101,18 +104,42 @@ fn list(home: &Home, canvas: &mut Canvas, m: &mut Motion) {
             Some(p) => canvas.image(&p, x, ICON_Y, PICTURE * scale, (0.4 + 0.6 * near) * fade),
             None => icon(home, canvas, e, x, ICON_Y, scale, rgb, accent),
         }
+        let marked = match e {
+            Entry::App(i) => home.shelf.has_update(&home.catalog.apps[i]),
+            Entry::GetApps => home.shelf.updates(&home.catalog) > 0,
+            _ => false,
+        };
+        if marked {
+            // A dot at the top right: a newer version is in Get apps.
+            let (dx, dy) = (x + 40.0 * scale, ICON_Y - 40.0 * scale);
+            canvas.disc(dx, dy, 13.0 * scale, BG);
+            canvas.disc(dx, dy, 9.0 * scale, accent);
+        }
     }
-    let (title, note) = match entries[at] {
+    let (title, note): (String, Option<(String, u32)>) = match entries[at] {
         Entry::App(i) => {
             let app = &home.catalog.apps[i];
-            (app.name.clone(), app.problem.as_ref().map(|_| "Not installed"))
+            let note = match (&app.problem, home.shelf.has_update(app)) {
+                (Some(_), _) => Some(("Not installed".to_owned(), RED)),
+                (None, true) => Some(("Update in Get apps".to_owned(), ACCENT)),
+                (None, false) => None,
+            };
+            (app.name.clone(), note)
+        }
+        Entry::GetApps => {
+            let note = match home.shelf.updates(&home.catalog) {
+                0 => None,
+                1 => Some(("1 update".to_owned(), ACCENT)),
+                n => Some((format!("{n} updates"), ACCENT)),
+            };
+            ("Get apps".into(), note)
         }
         Entry::Settings => ("Settings".into(), None),
         Entry::Info => ("Info".into(), None),
     };
     canvas.text_centred(C, 347.0, &title, 32.0, Weight::Bold, 330.0, FG);
-    if let Some(note) = note {
-        canvas.text_centred(C, 384.0, note, 20.0, Weight::Regular, 300.0, RED);
+    if let Some((note, colour)) = note {
+        canvas.text_centred(C, 384.0, &note, 20.0, Weight::Regular, 300.0, colour);
     }
     dots(at, entries.len(), canvas);
 }
@@ -146,6 +173,15 @@ fn icon(home: &Home, canvas: &mut Canvas, e: Entry, cx: f32, cy: f32, scale: f32
                 );
             }
             canvas.disc(cx, cy, 9.0 * s, accent);
+        }
+        Entry::GetApps => {
+            // An arrow down into a tray.
+            canvas.line(cx, cy - 44.0 * s, cx, cy + 10.0 * s, 11.0 * s, accent);
+            canvas.line(cx - 22.0 * s, cy - 12.0 * s, cx, cy + 12.0 * s, 11.0 * s, accent);
+            canvas.line(cx + 22.0 * s, cy - 12.0 * s, cx, cy + 12.0 * s, 11.0 * s, accent);
+            canvas.line(cx - 42.0 * s, cy + 14.0 * s, cx - 42.0 * s, cy + 40.0 * s, 10.0 * s, rgb);
+            canvas.line(cx - 42.0 * s, cy + 40.0 * s, cx + 42.0 * s, cy + 40.0 * s, 10.0 * s, rgb);
+            canvas.line(cx + 42.0 * s, cy + 40.0 * s, cx + 42.0 * s, cy + 14.0 * s, 10.0 * s, rgb);
         }
         Entry::Info => {
             // An "i" in a ring.
@@ -214,6 +250,111 @@ fn settings(home: &Home, row: usize, editing: bool, canvas: &mut Canvas, m: &mut
     hint(canvas, y, help);
 }
 
+/// A row of Get apps in a line: what is here and what the catalog has.
+fn row_state(row: &ShelfRow) -> (String, u32) {
+    let installed = row.installed.as_deref().unwrap_or("-");
+    let available = row.available.as_deref().unwrap_or("-");
+    match &row.can {
+        Can::Install => (format!("Not installed, {available} to get"), DIM),
+        Can::Update => (format!("{installed}, update to {available}"), ACCENT),
+        Can::Remove if row.available.is_none() => (format!("{installed}, not in the catalog"), DIM),
+        Can::Remove => (format!("Installed {installed}"), DIM),
+        Can::NeedsLauncher(min) => (format!("{available} needs launcher {min}"), DIM),
+        Can::LauncherOverSsh => (format!("{installed}, {available} goes on over SSH"), ACCENT),
+        Can::Nothing => (format!("Up to date, {installed}"), DIM),
+    }
+}
+
+/// How the catalog stands, in a line.
+fn catalog_state(home: &Home) -> (String, u32) {
+    let shelf = &home.shelf;
+    match (&shelf.error, &shelf.published) {
+        _ if shelf.checking => ("Checking for apps…".into(), DIM),
+        (Some(why), _) => (why.clone(), RED),
+        (None, None) => ("Not checked yet".into(), DIM),
+        (None, Some(_)) => ("Click an app to get or remove it".into(), DIM),
+    }
+}
+
+fn get_apps(home: &Home, row: usize, canvas: &mut Canvas, m: &mut Motion) {
+    canvas.text_centred(C, 80.0, "Get apps", 30.0, Weight::Bold, 300.0, FG);
+    let rows = home.shelf.rows(&home.catalog);
+    let mut names: Vec<String> = rows.iter().map(|r| r.name.clone()).collect();
+    names.push("Back".into());
+    let row = row.min(names.len() - 1);
+    let pos = m.drum("get-apps", names.len(), row);
+    drum(canvas, &names, pos, TRACK, FG);
+    if let Some(r) = rows.get(row) {
+        let (text, colour) = row_state(r);
+        canvas.text_centred(C, 384.0, &text, 20.0, Weight::Regular, 320.0, colour);
+    }
+    let (text, colour) = if row == rows.len() { ("Click to go back".to_owned(), DIM) } else { catalog_state(home) };
+    canvas.text_centred(C, 416.0, &text, 19.0, Weight::Regular, 300.0, colour);
+}
+
+fn get_app(home: &Home, id: &str, confirm: bool, canvas: &mut Canvas) {
+    let rows = home.shelf.rows(&home.catalog);
+    let row = rows.iter().find(|r| r.id == id);
+    let job = home.shelf.job.as_ref();
+    let said = home.shelf.said.as_ref().filter(|(of, _)| of == id).map(|(_, result)| result);
+    let name = row.map(|r| r.name.as_str()).or(job.filter(|j| j.id == id).map(|j| j.name.as_str())).unwrap_or(id);
+    canvas.text_centred(C, 100.0, name, 34.0, Weight::Bold, 330.0, FG);
+    if let Some(summary) = row.and_then(|r| r.summary.as_deref()) {
+        for (i, line) in canvas.fonts.wrap(summary, 20.0, Weight::Regular, 320.0, 2).iter().enumerate() {
+            canvas.text_centred(C, 148.0 + 27.0 * i as f32, line, 20.0, Weight::Regular, 340.0, DIM);
+        }
+    }
+    if let Some(r) = row {
+        let (text, colour) = row_state(r);
+        canvas.text_centred(C, 222.0, &text, 20.0, Weight::Regular, 330.0, colour);
+    }
+
+    // The one action, or what is under way.
+    let (action, colour, pill) = match (job, row) {
+        (Some(j), _) if j.id == id => {
+            let text = if j.removing {
+                "Removing…".to_owned()
+            } else if j.installing {
+                "Installing…".to_owned()
+            } else {
+                let fraction = if j.total == 0 { 0.0 } else { j.done as f32 / j.total as f32 };
+                edge(canvas, fraction.clamp(0.0, 1.0), ACCENT, false);
+                format!("Downloading {}%", (fraction * 100.0).round() as u32)
+            };
+            (text, FG, None)
+        }
+        (Some(j), _) => (format!("Busy with {}", j.name), DIM, None),
+        (None, None) => ("Not in the catalog".to_owned(), DIM, None),
+        (None, Some(r)) => match &r.can {
+            Can::Install => ("Install".to_owned(), FG, Some(ACCENT)),
+            Can::Update => ("Update".to_owned(), FG, Some(ACCENT)),
+            Can::Remove if confirm => ("Click again to remove".to_owned(), FG, Some(RED)),
+            Can::Remove => ("Remove".to_owned(), FG, Some(TRACK)),
+            Can::NeedsLauncher(min) => (format!("Needs launcher {min}"), DIM, None),
+            Can::LauncherOverSsh => ("Update it over SSH".to_owned(), DIM, None),
+            Can::Nothing => ("Up to date".to_owned(), DIM, None),
+        },
+    };
+    if let Some(pill) = pill {
+        let half = (canvas.fonts.width(&action, 28.0, Weight::Bold) / 2.0 + 10.0).min(150.0);
+        canvas.line(C - half, 292.0, C + half, 292.0, 60.0, pill);
+    }
+    canvas.text_centred(C, 292.0, &action, 28.0, Weight::Bold, 300.0, colour);
+
+    match said {
+        Some(Ok(version)) if version.is_empty() => hint(canvas, 352.0, "Removed"),
+        // The state line above says what is installed now.
+        Some(Ok(_)) => {}
+        Some(Err(why)) => {
+            for (i, line) in canvas.fonts.wrap(why, 19.0, Weight::Regular, 300.0, 2).iter().enumerate() {
+                canvas.text_centred(C, 346.0 + 24.0 * i as f32, line, 19.0, Weight::Regular, 320.0, RED);
+            }
+        }
+        None => {}
+    }
+    hint(canvas, 410.0, "Hold to go back");
+}
+
 fn info(home: &Home, canvas: &mut Canvas) {
     canvas.text_centred(C, 70.0, "Info", 30.0, Weight::Bold, 300.0, FG);
     let mut rows: Vec<(String, String)> =
@@ -248,6 +389,7 @@ mod tests {
             dir: "/tmp".into(),
             problem: None,
             icon: None,
+            version: None,
         };
         let catalog = Catalog { apps: vec![app("qsys", "Q-SYS"), app("avc", "Open AVC")], skipped: vec![] };
         Home::new(catalog, State::default(), 0)
@@ -312,5 +454,54 @@ mod tests {
         h.asleep = true;
         r.frame(&h, &mut canvas, 0);
         assert_eq!(lit(&canvas), 0);
+    }
+
+    #[test]
+    fn draws_get_apps_its_pages_and_the_update_dot() {
+        use crate::package::published::Published;
+        use crate::shelf::Job;
+        let mut h = home();
+        h.catalog.apps[0].version = Some("1.0".into());
+        let json = serde_json::json!({ "format": 1, "serial": 1, "apps": [
+            { "id": "qsys", "name": "Q-SYS", "version": "2.0", "size": 10, "summary": "Control a Q-SYS design",
+              "url": "https://x.test/qsys.nestapp", "sha256": "0".repeat(64) },
+            { "id": "timer", "name": "Timer", "version": "1.0", "size": 10,
+              "url": "https://x.test/timer.nestapp", "sha256": "0".repeat(64) } ] });
+        h.shelf.published = Some(Published::parse(json.to_string().as_bytes()).unwrap());
+        let mut canvas = Canvas::new(FACE);
+        let mut r = Renderer::new();
+
+        // The list: the dot is drawn over Q-SYS's icon, at its top right.
+        h.focus = 0;
+        r.frame(&h, &mut canvas, 0);
+        let marked = canvas.get(240 + 70, 223 - 70);
+        h.shelf.published = None;
+        r.frame(&h, &mut canvas, 0);
+        assert_ne!(marked, canvas.get(240 + 70, 223 - 70), "the update dot");
+        h.shelf.published = Some(Published::parse(json.to_string().as_bytes()).unwrap());
+
+        for mode in [
+            Mode::GetApps { row: 0 },
+            Mode::GetApps { row: 9 },
+            Mode::GetApp { id: "qsys".into(), confirm: false },
+            Mode::GetApp { id: "avc".into(), confirm: true },
+            Mode::GetApp { id: "gone".into(), confirm: false },
+        ] {
+            h.mode = mode.clone();
+            r.frame(&h, &mut canvas, 0);
+            assert!(lit(&canvas) > 1000, "{mode:?} drew little");
+        }
+        h.shelf.job = Some(Job {
+            id: "qsys".into(),
+            name: "Q-SYS".into(),
+            removing: false,
+            done: 5,
+            total: 10,
+            installing: false,
+        });
+        h.shelf.error = Some("Can't reach the server".into());
+        h.mode = Mode::GetApp { id: "qsys".into(), confirm: false };
+        r.frame(&h, &mut canvas, 0);
+        assert!(lit(&canvas) > 1000);
     }
 }
