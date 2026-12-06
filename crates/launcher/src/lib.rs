@@ -16,6 +16,8 @@ pub mod render;
 #[cfg(unix)]
 pub mod run;
 pub mod state;
+pub mod time;
+pub mod zones;
 
 use std::time::Instant;
 
