@@ -5,8 +5,8 @@
 //! moves through it, a click opens what is in the middle: an app is
 //! started (handle returns [`Action::Launch`]; the front end runs it and
 //! calls [`Home::returned`] when it ends). The list does not wrap; a turn
-//! past an end bumps. Settings holds the launcher's brightness and how
-//! soon its screen goes off; a hold leaves Settings or Info for the list.
+//! past an end bumps. Settings holds the launcher's brightness, how soon
+//! its screen goes off and the time zone; a hold leaves Settings or Info for the list.
 //! With no input for the Settings' time, the screen goes off; the next
 //! input only wakes it.
 
@@ -15,6 +15,8 @@ use nest_ui::Sound;
 
 use crate::catalog::Catalog;
 use crate::state::{clamp_brightness, ScreenOff, State, BRIGHTNESS_STEP};
+use crate::time::Found;
+use crate::zones;
 
 /// How long a bump at the end of the list lasts, in milliseconds.
 pub const BUMP_MS: u64 = 220;
@@ -35,10 +37,11 @@ pub enum Entry {
 pub enum Row {
     Brightness,
     ScreenOff,
+    TimeZone,
     Back,
 }
 
-pub const ROWS: [Row; 3] = [Row::Brightness, Row::ScreenOff, Row::Back];
+pub const ROWS: [Row; 4] = [Row::Brightness, Row::ScreenOff, Row::TimeZone, Row::Back];
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Mode {
@@ -332,7 +335,26 @@ impl Home {
                 self.save |= moved;
                 moved
             }
+            Row::TimeZone => {
+                // Automatic, then the short list.
+                let at = self.state.tz.as_deref().and_then(|tz| zones::SHORT.iter().position(|(_, n)| *n == tz));
+                let at = at.map_or(0, |i| i + 1) as i64;
+                let to = (at + steps as i64).clamp(0, zones::SHORT.len() as i64) as usize;
+                let tz = to.checked_sub(1).map(|i| zones::SHORT[i].1.to_owned());
+                let moved = tz != self.state.tz;
+                self.state.tz = tz;
+                self.save |= moved;
+                moved
+            }
             Row::Back => false,
+        }
+    }
+
+    /// A zone was found on the unit or by the network.
+    pub fn found(&mut self, f: Found) {
+        if self.state.tz_found.as_ref() != Some(&f) {
+            self.state.tz_found = Some(f);
+            self.save = true;
         }
     }
 
@@ -368,6 +390,7 @@ impl Home {
 mod tests {
     use super::*;
     use crate::catalog::App;
+    use crate::time::{Found, From};
     use std::path::PathBuf;
 
     fn app(id: &str, problem: Option<&str>) -> App {
@@ -482,10 +505,41 @@ mod tests {
         assert_eq!(h.state.screen_off, ScreenOff::Never);
         assert!(h.take_save());
         h.handle(Event::Click, 0);
-        h.handle(turn(1), 0);
-        assert_eq!(h.mode, Mode::Settings { row: 2, editing: false });
+        h.handle(turn(2), 0);
+        assert_eq!(h.mode, Mode::Settings { row: 3, editing: false });
         h.handle(Event::Click, 0);
         assert_eq!((h.mode.clone(), h.focused()), (Mode::List, Entry::Settings));
+    }
+
+    #[test]
+    fn time_zone_row_picks_automatic_or_a_zone() {
+        let mut h = home(State::default());
+        h.mode = Mode::Settings { row: 2, editing: false };
+        h.handle(Event::Click, 0);
+        assert_eq!(h.mode, Mode::Settings { row: 2, editing: true });
+        h.handle(turn(-1), 0);
+        assert_eq!(h.state.tz, None);
+        assert_eq!(h.take_sounds().last(), Some(&Sound::End));
+        h.handle(turn(2), 0);
+        assert_eq!(h.state.tz.as_deref(), Some("America/Chicago"));
+        assert!(h.take_save());
+        h.handle(turn(100), 0);
+        assert_eq!(h.state.tz.as_deref(), Some("Pacific/Auckland"));
+        h.handle(turn(1), 0);
+        assert_eq!(h.take_sounds().last(), Some(&Sound::End), "stops at the end");
+        h.handle(turn(-100), 0);
+        assert_eq!(h.state.tz, None, "Automatic clears it");
+    }
+
+    #[test]
+    fn a_zone_found_is_kept_and_saved_once() {
+        let mut h = home(State::default());
+        let f = Found { name: None, rule: "JST-9".into(), from: From::Unit };
+        h.found(f.clone());
+        assert_eq!(h.state.tz_found, Some(f.clone()));
+        assert!(h.take_save());
+        h.found(f);
+        assert!(!h.take_save(), "the same zone again saves nothing");
     }
 
     #[test]

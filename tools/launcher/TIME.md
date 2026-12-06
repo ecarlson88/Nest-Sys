@@ -1,8 +1,8 @@
 # Local time for apps: design
 
 Agreed with Erik on 2026-12-06. The launcher learns the unit's time zone
-and hands it, with its screen-off setting, to every app it starts. Not
-built yet. Written for the Timer app ([apps/timer/DESIGN.md](../../apps/timer/DESIGN.md)),
+and hands it, with its screen-off setting, to every app it starts. Built
+([TIME_PLAN.md](TIME_PLAN.md)); not yet tried on a unit. Written for the Timer app ([apps/timer/DESIGN.md](../../apps/timer/DESIGN.md)),
 whose alarms need local time; any app showing a clock can use it.
 
 ## Why
@@ -98,15 +98,19 @@ on the short list.
 A row between Screen off and Back:
 
 ```text
-   Brightness      70 %
-   Screen off      1 min
-   Time zone       US Central (network)
+   Screen off  1 min
+   Zone  US Central          <- in the middle
    Back
+   From the network
+   Click to change
 ```
 
-The value says the source: `(manual)`, `(unit)`, `(network)`, or reads
-"Not set". Clicking edits it, as the other rows: a drum of "Automatic"
-then the short list. "Automatic" clears the manual zone.
+The row reads "Zone" and the place ("Not set" for none; a zone with no
+name by its offset, "UTC-6"), short enough to fit the drum. While it is in
+the middle, the line above the hint says where the zone came from:
+"Picked here", "From the thermostat", "From the network", or "UTC until
+one is found". Clicking edits it, as the other rows: a drum of
+"Automatic" then the short list. "Automatic" clears the manual zone.
 
 `state.json` gains `"tz"` (the manual zone name, absent when automatic)
 and `"tz_found"` (`{ "name": ..., "rule": ..., "from": "unit" | "network" }`). Missing
@@ -144,7 +148,7 @@ APPS.md gets a line on these variables, and the rule above.
 - `ip-api.com` as the lookup service, over plain HTTP.
 - The lookup retries every 5 min until it succeeds once per boot.
 - The full table built in, about 30 zones offered in Settings.
-- Settings shows the source in brackets after the zone.
+- Settings names the source on the hint line, so the row fits the drum.
 - A settings change reaches an app only when it next starts.
 
 ## Left to the builder

@@ -68,6 +68,11 @@ impl Zone {
         p.done().then_some(Zone { std_s, dst: Some((dst_s, start, end)) })
     }
 
+    /// The standard (not daylight saving) offset, in seconds east of UTC.
+    pub fn std_offset_s(&self) -> i32 {
+        self.std_s
+    }
+
     /// The offset from UTC at `utc_s`, in seconds east.
     pub fn offset_s(&self, utc_s: i64) -> i32 {
         let Some((dst_s, start, end)) = self.dst else { return self.std_s };
