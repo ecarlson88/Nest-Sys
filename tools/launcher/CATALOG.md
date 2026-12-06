@@ -3,7 +3,10 @@
 Agreed with Erik on 2026-12-03. The "later" part of
 [PACKAGES.md](PACKAGES.md): the unit installs, updates and removes apps,
 and updates the launcher itself, from a signed catalog on GitHub. What is
-marked _call_ was Claude's proposal, for Erik to check. Not built.
+marked _call_ was Claude's proposal, which Erik took as written on 2026-12-06.
+Built so far: the `app.json` fields, the catalog format
+(`crates/launcher/src/package/published.rs`) and `nest-app publish`,
+`unpublish` and `catalog`; not yet the unit's side.
 
 ## Why
 

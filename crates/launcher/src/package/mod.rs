@@ -6,10 +6,12 @@
 //! `icon.png` (optional), and the app's programs and data under `bin/`.
 //!
 //! [`pack`] builds one, [`read`] checks one into a folder; [`keys`] holds
-//! the signing and the trusted keys.
+//! the signing and the trusted keys; [`published`] is the signed list of
+//! packages a unit can get.
 
 pub mod keys;
 pub mod pack;
+pub mod published;
 pub mod read;
 pub mod store;
 
@@ -19,6 +21,13 @@ use serde_json::Value;
 
 /// The device the launcher runs on.
 pub const DEVICE: &str = "diamond3";
+
+/// This launcher's version: an app whose `min_launcher` is above it is not
+/// installed. Raised for every launcher published.
+pub const LAUNCHER_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The id of the launcher's own package.
+pub const LAUNCHER_ID: &str = "launcher";
 
 pub const MANIFEST: &str = "manifest.json";
 pub const SIGNATURE: &str = "manifest.sig";
@@ -148,6 +157,41 @@ impl Ord for Version {
     }
 }
 
+/// What a package holds: an app, or the launcher itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    App,
+    Launcher,
+}
+
+impl Kind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::App => "app",
+            Kind::Launcher => "launcher",
+        }
+    }
+}
+
+/// Where a package was built from: a branch and a commit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Source {
+    pub branch: String,
+    pub commit: String,
+}
+
+impl Source {
+    pub fn to_json(&self) -> Value {
+        serde_json::json!({ "branch": self.branch, "commit": self.commit })
+    }
+
+    /// `{"branch": ..., "commit": ...}`, both text.
+    pub fn from_json(value: &Value) -> Option<Source> {
+        let field = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_string);
+        Some(Source { branch: field("branch")?, commit: field("commit")? })
+    }
+}
+
 /// What `app.json` says: the app's id, name, version, program and
 /// arguments, and the devices it runs on (any, if left out).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -160,6 +204,14 @@ pub struct AppMeta {
     pub exec: String,
     pub args: Vec<String>,
     pub devices: Option<Vec<String>>,
+    /// `app` if left out; `launcher` only with the id `launcher`.
+    pub kind: Kind,
+    /// One line on what it does, for Get apps.
+    pub summary: Option<String>,
+    /// The oldest launcher it runs under.
+    pub min_launcher: Option<Version>,
+    /// Where it was built from, as `nest-app pack` records it.
+    pub source: Option<Source>,
 }
 
 /// Whether `exec` is a relative path inside `bin/`, with no empty, `.` or
@@ -191,6 +243,27 @@ impl AppMeta {
             }
         };
         let name = field("name").filter(|name| !name.is_empty()).unwrap_or(id.as_str()).to_string();
+        let kind = match value.get("kind") {
+            None => Kind::App,
+            Some(Value::String(kind)) if kind == "app" => Kind::App,
+            Some(Value::String(kind)) if kind == "launcher" => Kind::Launcher,
+            Some(other) => return err(format!("{APP_JSON}: kind {other} is neither \"app\" nor \"launcher\"")),
+        };
+        if (kind == Kind::Launcher) != (id.as_str() == LAUNCHER_ID) {
+            return err(format!("{APP_JSON}: the id {LAUNCHER_ID} is the launcher's, and only its"));
+        }
+        let min_launcher = match value.get("min_launcher") {
+            None => None,
+            Some(Value::String(text)) => Some(Version::parse(text)?),
+            Some(other) => return err(format!("{APP_JSON}: min_launcher {other} is not a version")),
+        };
+        let source = match value.get("source") {
+            None => None,
+            Some(source) => Some(
+                Source::from_json(source)
+                    .map_or_else(|| err(format!("{APP_JSON}: source needs a branch and a commit")), Ok)?,
+            ),
+        };
         Ok(AppMeta {
             id,
             name,
@@ -198,8 +271,22 @@ impl AppMeta {
             exec: exec.to_string(),
             args: strings("args")?.unwrap_or_default(),
             devices: strings("devices")?,
+            kind,
+            summary: field("summary").filter(|summary| !summary.is_empty()).map(str::to_string),
+            min_launcher,
+            source,
         })
     }
+
+    /// Whether this launcher is new enough for it.
+    pub fn runs_on_this_launcher(&self) -> bool {
+        self.min_launcher.as_ref().is_none_or(|min| *min <= launcher_version())
+    }
+}
+
+/// [`LAUNCHER_VERSION`] as a version.
+pub fn launcher_version() -> Version {
+    Version::parse(LAUNCHER_VERSION).expect("the crate's version is dotted numbers")
 }
 
 #[cfg(test)]
@@ -243,5 +330,41 @@ mod tests {
         ] {
             assert!(AppMeta::parse(bad.as_bytes()).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn app_json_reads_kind_summary_min_launcher_and_source() {
+        let meta = AppMeta::parse(
+            br#"{"id":"hello","version":"1","exec":"bin/hello","summary":"Says hello","min_launcher":"0.1",
+                 "source":{"branch":"main","commit":"abc"}}"#,
+        )
+        .unwrap();
+        assert_eq!(meta.kind, Kind::App);
+        assert_eq!(meta.summary.as_deref(), Some("Says hello"));
+        assert_eq!(meta.min_launcher, Some(Version::parse("0.1").unwrap()));
+        assert_eq!(meta.source, Some(Source { branch: "main".into(), commit: "abc".into() }));
+        assert!(meta.runs_on_this_launcher());
+
+        let launcher = AppMeta::parse(br#"{"id":"launcher","kind":"launcher","version":"1","exec":"bin/x"}"#);
+        assert_eq!(launcher.unwrap().kind, Kind::Launcher);
+    }
+
+    #[test]
+    fn the_launcher_id_and_kind_go_together() {
+        for bad in [
+            r#"{"id":"launcher","version":"1","exec":"bin/x"}"#,
+            r#"{"id":"hello","kind":"launcher","version":"1","exec":"bin/x"}"#,
+            r#"{"id":"hello","kind":"tool","version":"1","exec":"bin/x"}"#,
+            r#"{"id":"hello","version":"1","exec":"bin/x","min_launcher":"new"}"#,
+            r#"{"id":"hello","version":"1","exec":"bin/x","source":{"branch":"main"}}"#,
+        ] {
+            assert!(AppMeta::parse(bad.as_bytes()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn an_app_needing_a_newer_launcher_says_so() {
+        let meta = AppMeta::parse(br#"{"id":"hello","version":"1","exec":"bin/x","min_launcher":"999"}"#).unwrap();
+        assert!(!meta.runs_on_this_launcher());
     }
 }
