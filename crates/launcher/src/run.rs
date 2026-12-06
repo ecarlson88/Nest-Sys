@@ -1,5 +1,6 @@
 //! Running an app: its program with its arguments, in its folder, with
-//! NEST_APP_DIR set to that folder, its output going where the launcher's
+//! NEST_APP_DIR set to that folder and the launcher's settings in the
+//! environment (State::app_env), its output going where the launcher's
 //! goes. The launcher waits for it to end, and stops it (SIGTERM, then
 //! SIGKILL after a few seconds) if the launcher itself is asked to stop.
 
@@ -22,10 +23,16 @@ pub struct Ended {
     pub outcome: Outcome,
 }
 
-/// Runs `app` until it ends, or until `stop` is set (then stops it).
-pub fn run(app: &App, stop: &AtomicBool) -> Ended {
+/// Runs `app` with `env` added until it ends, or until `stop` is set (then
+/// stops it).
+pub fn run(app: &App, stop: &AtomicBool, env: &[(&'static str, String)]) -> Ended {
     let start = Instant::now();
-    let child = Command::new(&app.exec).args(&app.args).current_dir(&app.dir).env("NEST_APP_DIR", &app.dir).spawn();
+    let child = Command::new(&app.exec)
+        .args(&app.args)
+        .current_dir(&app.dir)
+        .env("NEST_APP_DIR", &app.dir)
+        .envs(env.iter().map(|(k, v)| (k, v)))
+        .spawn();
     let mut child = match child {
         Ok(c) => c,
         Err(e) => return Ended { ran_ms: 0, outcome: Outcome::Failed(format!("could not start: {e}")) },
@@ -101,23 +108,30 @@ mod tests {
     #[test]
     fn a_quit_and_a_failure() {
         let go = AtomicBool::new(false);
-        assert_eq!(run(&sh("exit 0", tmp()), &go).outcome, Outcome::Quit);
-        assert_eq!(run(&sh("exit 3", tmp()), &go).outcome, Outcome::Failed("exit status 3".into()));
-        assert_eq!(run(&sh("kill -9 $$", tmp()), &go).outcome, Outcome::Failed("stopped by signal 9".into()));
+        assert_eq!(run(&sh("exit 0", tmp()), &go, &[]).outcome, Outcome::Quit);
+        assert_eq!(run(&sh("exit 3", tmp()), &go, &[]).outcome, Outcome::Failed("exit status 3".into()));
+        assert_eq!(run(&sh("kill -9 $$", tmp()), &go, &[]).outcome, Outcome::Failed("stopped by signal 9".into()));
     }
 
     #[test]
     fn runs_in_its_folder_with_nest_app_dir() {
         let dir = std::fs::canonicalize(tmp()).unwrap();
         let script = format!("[ \"$NEST_APP_DIR\" = '{0}' ] && [ \"$(pwd -P)\" = '{0}' ]", dir.display());
-        assert_eq!(run(&sh(&script, dir), &AtomicBool::new(false)).outcome, Outcome::Quit);
+        assert_eq!(run(&sh(&script, dir), &AtomicBool::new(false), &[]).outcome, Outcome::Quit);
+    }
+
+    #[test]
+    fn apps_get_the_env() {
+        let env = [("TZ", "JST-9".to_owned()), ("NEST_SCREEN_OFF", "never".to_owned())];
+        let script = r#"[ "$TZ" = JST-9 ] && [ "$NEST_SCREEN_OFF" = never ]"#;
+        assert_eq!(run(&sh(script, tmp()), &AtomicBool::new(false), &env).outcome, Outcome::Quit);
     }
 
     #[test]
     fn a_program_that_is_not_there_fails_to_start() {
         let mut app = sh("", tmp());
         app.exec = "/nowhere/app".into();
-        let ended = run(&app, &AtomicBool::new(false));
+        let ended = run(&app, &AtomicBool::new(false), &[]);
         assert_eq!(ended.ran_ms, 0);
         assert!(matches!(&ended.outcome, Outcome::Failed(how) if how.starts_with("could not start")), "{ended:?}");
     }
@@ -126,7 +140,7 @@ mod tests {
     fn stopping_the_launcher_stops_the_app() {
         let stop = AtomicBool::new(true);
         let start = Instant::now();
-        let ended = run(&sh("sleep 30", tmp()), &stop);
+        let ended = run(&sh("sleep 30", tmp()), &stop, &[]);
         assert!(start.elapsed() < Duration::from_secs(2), "took {:?}", start.elapsed());
         assert_eq!(ended.outcome, Outcome::Failed(format!("stopped by signal {}", libc::SIGTERM)));
     }

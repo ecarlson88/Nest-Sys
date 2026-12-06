@@ -1,7 +1,7 @@
 //! What the launcher keeps between runs, in one JSON file
 //! (`/media/data/launcher/state.json` on the unit): the app last started,
-//! how many times in a row an app failed soon after starting, and the
-//! launcher's own Settings.
+//! how many times in a row an app failed soon after starting, the
+//! launcher's own Settings, and the time zone found (tools/launcher/TIME.md).
 //!
 //! At boot the last app starts again, unless apps have failed soon after
 //! starting [`FAILS_TO_STOP`] times in a row: then the launcher stays on
@@ -10,6 +10,9 @@
 use std::path::Path;
 
 use serde_json::{json, Value};
+
+use crate::time::{self, Found, From};
+use crate::zones;
 
 /// An app that ends this soon after starting, other than by being quit,
 /// counts as failing to start.
@@ -55,11 +58,16 @@ pub struct State {
     /// The launcher's brightness, in percent (10 to 100).
     pub brightness: u8,
     pub screen_off: ScreenOff,
+    /// The zone picked in Settings; None for automatic.
+    pub tz: Option<String>,
+    /// The zone found on the unit or by the network, kept for boots without
+    /// a network.
+    pub tz_found: Option<Found>,
 }
 
 impl Default for State {
     fn default() -> Self {
-        State { last: None, quick_fails: 0, brightness: 70, screen_off: ScreenOff::After(60) }
+        State { last: None, quick_fails: 0, brightness: 70, screen_off: ScreenOff::After(60), tz: None, tz_found: None }
     }
 }
 
@@ -81,6 +89,8 @@ impl State {
             Some(Value::Number(n)) => n.as_u64().filter(|&s| s > 0).map_or(s.screen_off, ScreenOff::After),
             _ => s.screen_off,
         };
+        s.tz = v.get("tz").and_then(Value::as_str).filter(|n| zones::rule_of(n).is_some()).map(str::to_owned);
+        s.tz_found = v.get("tz_found").and_then(found_of);
         s
     }
 
@@ -97,12 +107,41 @@ impl State {
             "brightness": self.brightness,
             "screen_off": screen_off,
         });
+        let mut v = v;
+        if let Some(tz) = &self.tz {
+            v["tz"] = json!(tz);
+        }
+        if let Some(f) = &self.tz_found {
+            v["tz_found"] = json!({ "name": f.name, "rule": f.rule, "from": f.from.key() });
+        }
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
         let new = path.with_extension("json.new");
         std::fs::write(&new, format!("{v:#}\n"))?;
         std::fs::rename(new, path)
+    }
+
+    /// The zone in use, and where it came from; None for UTC.
+    pub fn zone(&self) -> Option<Found> {
+        time::resolve(self.tz.as_deref(), self.tz_found.as_ref())
+    }
+
+    /// What every app is started with: the zone and the screen-off.
+    pub fn app_env(&self) -> Vec<(&'static str, String)> {
+        let zone = self.zone();
+        let screen_off = match self.screen_off {
+            ScreenOff::After(s) => s.to_string(),
+            ScreenOff::Never => "never".into(),
+        };
+        let mut env = vec![
+            ("TZ", zone.as_ref().map_or_else(|| "UTC0".to_owned(), |z| z.rule.clone())),
+            ("NEST_SCREEN_OFF", screen_off),
+        ];
+        if let Some(name) = zone.and_then(|z| z.name) {
+            env.push(("NEST_TZ_NAME", name));
+        }
+        env
     }
 
     /// The app to start at boot, if any: the last one, while it is still
@@ -130,6 +169,15 @@ impl State {
     }
 }
 
+/// A zone found, as state.json keeps it; None unless its rule is good and
+/// it came from the unit or the network.
+fn found_of(v: &Value) -> Option<Found> {
+    let rule = v.get("rule")?.as_str().filter(|r| nest_ui::clock::Zone::parse(r).is_some())?;
+    let from = From::parse(v.get("from")?.as_str()?).filter(|&f| f != From::Manual)?;
+    let name = v.get("name").and_then(Value::as_str).filter(|n| zones::rule_of(n).is_some()).map(str::to_owned);
+    Some(Found { name, rule: rule.to_owned(), from })
+}
+
 pub fn clamp_brightness(percent: i64) -> u8 {
     let step = BRIGHTNESS_STEP as i64;
     ((percent + step / 2) / step * step).clamp(step, 100) as u8
@@ -138,6 +186,7 @@ pub fn clamp_brightness(percent: i64) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::time::{Found, From};
 
     fn file(tag: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("launcher-state-{tag}-{}", std::process::id()));
@@ -148,12 +197,58 @@ mod tests {
     #[test]
     fn keeps_what_it_saved() {
         let path = file("roundtrip");
-        let s = State { last: Some("qsys".into()), quick_fails: 1, brightness: 40, screen_off: ScreenOff::Never };
+        let s = State {
+            last: Some("qsys".into()),
+            quick_fails: 1,
+            brightness: 40,
+            screen_off: ScreenOff::Never,
+            ..State::default()
+        };
         s.save(&path).unwrap();
         assert_eq!(State::load(&path), s);
         let s = State { screen_off: ScreenOff::After(300), ..s };
         s.save(&path).unwrap();
         assert_eq!(State::load(&path), s);
+    }
+
+    fn chicago() -> Found {
+        Found { name: Some("America/Chicago".into()), rule: "CST6CDT,M3.2.0,M11.1.0".into(), from: From::Network }
+    }
+
+    #[test]
+    fn zone_round_trips_and_feeds_the_env() {
+        let path = file("zone");
+        let s = State { tz_found: Some(chicago()), screen_off: ScreenOff::After(300), ..State::default() };
+        s.save(&path).unwrap();
+        assert_eq!(State::load(&path), s);
+        let s = State { tz: Some("Asia/Tokyo".into()), ..s };
+        s.save(&path).unwrap();
+        assert_eq!(State::load(&path), s);
+        let env = State { tz: None, ..s }.app_env();
+        assert!(env.contains(&("TZ", "CST6CDT,M3.2.0,M11.1.0".into())));
+        assert!(env.contains(&("NEST_TZ_NAME", "America/Chicago".into())));
+        assert!(env.contains(&("NEST_SCREEN_OFF", "300".into())));
+        let plain = State::default().app_env();
+        assert!(plain.contains(&("TZ", "UTC0".into())));
+        assert!(!plain.iter().any(|(k, _)| *k == "NEST_TZ_NAME"));
+        let never = State { screen_off: ScreenOff::Never, ..State::default() };
+        assert!(never.app_env().contains(&("NEST_SCREEN_OFF", "never".into())));
+    }
+
+    #[test]
+    fn unknown_zones_in_state_are_ignored() {
+        let path = file("zones");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, r#"{"tz": 5, "tz_found": {"name": "Mars/Base", "rule": "nope", "from": "network"}}"#)
+            .unwrap();
+        let s = State::load(&path);
+        assert_eq!((s.tz, s.tz_found), (None, None));
+        std::fs::write(&path, r#"{"tz": "Mars/Base", "tz_found": {"rule": "JST-9", "from": "manual"}}"#).unwrap();
+        let s = State::load(&path);
+        assert_eq!((s.tz, s.tz_found), (None, None));
+        std::fs::write(&path, r#"{"tz_found": {"name": "Mars/Base", "rule": "JST-9", "from": "unit"}}"#).unwrap();
+        let found = State::load(&path).tz_found.unwrap();
+        assert_eq!((found.name, found.rule.as_str(), found.from), (None, "JST-9", From::Unit));
     }
 
     #[test]

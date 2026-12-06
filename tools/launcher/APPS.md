@@ -85,6 +85,17 @@ this repository** (it is public); put them on the unit only.
 
 - Your program starts with its folder as working directory,
   `NEST_APP_DIR` set to that folder, and `args`.
+- It is told the launcher's settings in its environment (`nest_ui::env`
+  reads them, `nest_ui::clock` turns the zone into local time):
+
+  | Variable          | Value                                              |
+  | ----------------- | -------------------------------------------------- |
+  | `TZ`              | the time zone's POSIX rule, or `UTC0` when not set |
+  | `NEST_TZ_NAME`    | the zone's name (`America/Chicago`), or unset      |
+  | `NEST_SCREEN_OFF` | seconds until the screen goes off, or `never`      |
+
+  A change in Settings reaches an app the next time it starts.
+
 - The framebuffer and input devices are free: the launcher has let go of
   them. It keeps the console in graphics mode.
 - The unit is awake and on Wi-Fi. At boot Wi-Fi may come up **after** your
@@ -126,8 +137,13 @@ starting twice in a row, the launcher stays on the list instead.
 - `look` has the colours, the wheel (`drum`), dots, the edge arc and a
   message page (`status`). Inter is the font, in three weights.
 - Sounds: `Tick` for a step, `End` against an end, silent on a click.
-- **The screen goes off after a while**, and the first input after only wakes
-  it and does nothing else. Nothing does this for you: `device::Backlight`
+- **Settings the launcher has are the launcher's.** Brightness, screen off
+  and time zone are the same in every app: follow them, and depart only
+  where your app's purpose calls for it (a timer stays lit while it
+  counts), saying so in its design rather than adding a setting. Keep
+  settings of your own only for what is unique to your app.
+- **The screen goes off after a while** (`NEST_SCREEN_OFF`), and the first
+  input after only wakes it and does nothing else. Nothing does this for you: `device::Backlight`
   sets the level, and it fades over about 2 s, so do not draw something new
   as it goes. `apps/qsys/surface` is the example; `hello` leaves it on.
 - Draw only when something changed. A whole frame takes about 10 ms to draw
@@ -153,7 +169,8 @@ starting twice in a row, the launcher stays on the list instead.
   reports yourself: `apps/qsys/qsys/src/discover.rs` does.
 - The clock is right only once nestlocal has set it over the network, some
   seconds after Wi-Fi is up; before that it can be 1969 or 2000. Measure time
-  with `Instant`.
+  with `Instant`; for the time of day, `nest_ui::clock::is_set` says whether
+  it can be trusted yet.
 - No light or presence sensors: they are silent without the wall base.
 - Anything on the network can be hostile: limit sizes, and test with
   malformed data.

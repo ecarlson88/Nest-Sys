@@ -5,12 +5,16 @@
 //! the click's presses into events, [`look`] holds the shared colours,
 //! wheels, arcs and the exit arc, [`device`] drives the unit's framebuffer,
 //! ring, backlight and piezo, [`sim`] shows a face in a browser instead,
-//! and [`diag`] is the test pattern and ring count to run first on a unit.
+//! [`diag`] is the test pattern and ring count to run first on a unit, and
+//! [`clock`] gives local time from the launcher's time zone, which [`env`]
+//! reads with the launcher's other settings.
 
 pub mod canvas;
+pub mod clock;
 #[cfg(target_os = "linux")]
 pub mod device;
 pub mod diag;
+pub mod env;
 pub mod input;
 pub mod look;
 pub mod sim;

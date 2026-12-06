@@ -172,6 +172,7 @@ mod unit {
     use launcher::home::{Action, Home};
     use launcher::package::store::{self, Layout};
     use launcher::state::State;
+    use launcher::time::{self, Found, From};
     use launcher::Launcher;
     use nest_ui::device::{stop_flag, Backlight, Beeper, Console, Framebuffer, Inputs, Tones};
     use nest_ui::look::status;
@@ -321,6 +322,12 @@ mod unit {
         let tones = Tones::default();
         let mut launcher = Launcher::new(Home::new(catalog, state, 0));
         launcher.home.info = info();
+        if let Some(found) = time::from_localtime(Path::new("/etc/localtime")) {
+            launcher.home.found(found);
+        }
+        // The unit's own zone, or one picked, needs no lookup.
+        let zone_from = launcher.home.state.zone().map(|z| z.from);
+        let zones = matches!(zone_from, None | Some(From::Network)).then(look_up_zone);
         let mut pending = boot.and_then(|id| launcher.home.catalog.index_of(&id)).map(Action::Launch);
         let mut checked = Instant::now();
         let mut refreshed = Instant::now();
@@ -338,7 +345,7 @@ mod unit {
                 if let Some(s) = screen.take() {
                     s.hand_over(&launcher.canvas);
                 }
-                let ended = launcher::run::run(&app, stop);
+                let ended = launcher::run::run(&app, stop, &launcher.home.state.app_env());
                 println!("nest-launcher: {} ended after {} ms: {:?}", app.name, ended.ran_ms, ended.outcome);
                 let t = launcher.now_ms();
                 launcher.home.returned(i, ended.ran_ms, ended.outcome, t);
@@ -369,6 +376,9 @@ mod unit {
                     b.play(tone);
                 }
             }
+            if let Some(found) = zones.as_ref().and_then(|rx| rx.try_recv().ok()) {
+                launcher.home.found(found);
+            }
             save(&mut launcher, &a.state);
             if let Some(b) = &mut backlight {
                 b.set(launcher.home.backlight());
@@ -388,6 +398,32 @@ mod unit {
         }
         // screen, _console and backlight put the display back as they go.
         Ok(())
+    }
+
+    /// How long the zone lookup waits to connect, and for its reply.
+    const LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
+    /// How long after a failed lookup it tries again.
+    const LOOKUP_RETRY: Duration = Duration::from_secs(300);
+
+    /// Asks the network for the zone on a thread of its own, until it
+    /// answers once, so nothing waits on it.
+    fn look_up_zone() -> std::sync::mpsc::Receiver<Found> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || loop {
+            match time::lookup(LOOKUP_TIMEOUT) {
+                Ok(name) => {
+                    println!("nest-launcher: time zone {name} (network)");
+                    let Some(rule) = launcher::zones::rule_of(&name) else { return };
+                    let _ = tx.send(Found { name: Some(name), rule: rule.to_owned(), from: From::Network });
+                    return;
+                }
+                Err(e) => {
+                    println!("nest-launcher: no time zone from the network yet: {e}");
+                    std::thread::sleep(LOOKUP_RETRY);
+                }
+            }
+        });
+        rx
     }
 
     fn save(launcher: &mut Launcher, path: &Path) {

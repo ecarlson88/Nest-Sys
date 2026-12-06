@@ -7,6 +7,7 @@ use nest_ui::canvas::{mix, Canvas, Weight};
 use nest_ui::look::{dots, drum, edge, status, Motion, ACCENT, BG, C, DIM, DIM2, EDIT, FG, RED, TRACK};
 
 use crate::home::{Entry, Home, Mode, Row, BUMP_MS, ROWS};
+use crate::time::From;
 
 /// How far apart the list's icons sit, centre to centre.
 const STEP: f32 = 190.0;
@@ -159,7 +160,32 @@ fn row_text(home: &Home, row: Row) -> String {
     match row {
         Row::Brightness => format!("Brightness  {}%", home.state.brightness),
         Row::ScreenOff => format!("Screen off  {}", home.state.screen_off.label()),
+        Row::TimeZone => match home.state.zone() {
+            None => "Zone  Not set".into(),
+            Some(z) => format!("Zone  {}", z.name.as_deref().map_or_else(|| utc_offset(&z.rule), crate::zones::label)),
+        },
         Row::Back => "Back".into(),
+    }
+}
+
+/// Where the zone in use came from, for the hint under Settings.
+fn zone_source(home: &Home) -> &'static str {
+    match home.state.zone().map(|z| z.from) {
+        None => "UTC until one is found",
+        Some(From::Manual) => "Picked here",
+        Some(From::Unit) => "From the thermostat",
+        Some(From::Network) => "From the network",
+    }
+}
+
+/// A zone with no name, by its standard offset: `UTC-6`, `UTC+5:30`.
+fn utc_offset(rule: &str) -> String {
+    let Some(s) = nest_ui::clock::Zone::parse(rule).map(|z| z.std_offset_s()) else { return "UTC".into() };
+    let (sign, s) = if s < 0 { ('-', -s) } else { ('+', s) };
+    match (s / 3600, s / 60 % 60) {
+        (0, 0) => "UTC".into(),
+        (h, 0) => format!("UTC{sign}{h}"),
+        (h, m) => format!("UTC{sign}{h}:{m:02}"),
     }
 }
 
@@ -181,7 +207,11 @@ fn settings(home: &Home, row: usize, editing: bool, canvas: &mut Canvas, m: &mut
         (false, _) => "Click to change",
     };
     // Above the arc's ends when it is shown.
-    hint(canvas, if arc { 366.0 } else { 392.0 }, help);
+    let y = if arc { 366.0 } else { 392.0 };
+    if ROWS[row] == Row::TimeZone {
+        hint(canvas, y - 26.0, zone_source(home));
+    }
+    hint(canvas, y, help);
 }
 
 fn info(home: &Home, canvas: &mut Canvas) {
@@ -233,6 +263,34 @@ mod tests {
         assert_eq!(initials("Open AVC"), "OA");
         assert_eq!(initials("crestron"), "CR");
         assert_eq!(initials(""), "?");
+    }
+
+    #[test]
+    fn time_zone_row_says_where_it_came_from() {
+        use crate::time::{Found, From};
+        let mut h = home();
+        assert_eq!((row_text(&h, Row::TimeZone), zone_source(&h)), ("Zone  Not set".into(), "UTC until one is found"));
+        let chicago = "CST6CDT,M3.2.0,M11.1.0".to_owned();
+        h.state.tz_found = Some(Found { name: Some("America/Chicago".into()), rule: chicago, from: From::Network });
+        assert_eq!((row_text(&h, Row::TimeZone), zone_source(&h)), ("Zone  US Central".into(), "From the network"));
+        h.state.tz_found = Some(Found { name: None, rule: "<+0530>-5:30".into(), from: From::Unit });
+        assert_eq!((row_text(&h, Row::TimeZone), zone_source(&h)), ("Zone  UTC+5:30".into(), "From the thermostat"));
+        h.state.tz_found = Some(Found { name: None, rule: "CST6CDT,M3.2.0,M11.1.0".into(), from: From::Unit });
+        assert_eq!(row_text(&h, Row::TimeZone), "Zone  UTC-6");
+        h.state.tz = Some("Asia/Tokyo".into());
+        assert_eq!((row_text(&h, Row::TimeZone), zone_source(&h)), ("Zone  Japan".into(), "Picked here"));
+    }
+
+    #[test]
+    fn every_zone_row_fits_the_drum() {
+        // The drum's middle row is 320 wide and shrinks text to 70% of 40.
+        let canvas = Canvas::new(FACE);
+        let mut h = home();
+        for (_, name) in crate::zones::SHORT {
+            h.state.tz = Some((*name).into());
+            let text = row_text(&h, Row::TimeZone);
+            assert!(canvas.fonts.width(&text, 28.0, Weight::Bold) <= 320.0, "{text}");
+        }
     }
 
     #[test]
