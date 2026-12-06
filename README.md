@@ -24,6 +24,7 @@ the click to choose one.
 | Launcher                  | Boots on a gen 3 in place of nlclient. Tried on a spare unit on USB power.     |
 | App packages (`nest-app`) | Built and tested on a computer. Not yet tried on a unit.                       |
 | Pomodoro app              | Built and tested on a computer. Not yet tried on a unit.                       |
+| Timer app                 | Built and tested on a computer. Not yet tried on a unit.                       |
 | Q-SYS app                 | Runs on a unit. Tried against Designer's emulation only, no real Core.         |
 | Spotify app               | Screens, Web API client and sign-in by QR code built; not yet tried on a unit. |
 | Planned apps              | Issues with their notes: OpenAVC, Crestron, Extron, USB macropad, …            |
