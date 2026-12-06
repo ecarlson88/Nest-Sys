@@ -1,0 +1,19 @@
+[package]
+name = "timer"
+version = "0.1.0"
+edition.workspace = true
+description = "A timer and alarms for the Nest launcher"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "timer"
+path = "src/main.rs"
+
+[dependencies]
+nest-ui = { path = "../../crates/nest-ui" }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
