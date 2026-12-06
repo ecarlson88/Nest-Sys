@@ -1,20 +1,23 @@
 #!/bin/sh
 # Prints the launcher's zone table (crates/launcher/src/zones.tsv): every
-# zone in the tz database's zone1970.tab, plus the few Settings offers that
-# it lists under another name, each with its POSIX rule, the footer of its
-# TZif file.
+# zone and link of the tz database with a region in its name (tzdata.zi's
+# Z and L lines, as the IP lookup may name any of them), each with its
+# POSIX rule, the footer of its TZif file.
 #
 #     sh tools/launcher/zones.sh > crates/launcher/src/zones.tsv
 set -eu
 db=${ZONEINFO:-/usr/share/zoneinfo}
-extra="America/Phoenix Pacific/Honolulu Asia/Dubai Asia/Kolkata Asia/Singapore Europe/Dublin"
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
-{
-    grep -v '^#' "$db/zone1970.tab" | cut -f 3
-    for z in $extra; do echo "$z"; done
-} | sort -u | while read -r name; do
-    rule=$(tail -n 1 "$db/$name")
+awk '$1 == "Z" { print $2 } $1 == "L" { print $3 }' "$db/tzdata.zi" |
+    grep / | grep -v -e '^Etc/' -e '^SystemV/' | sort -u | while read -r name; do
+    [ -f "$db/$name" ] || continue
+    case $name in
+        # The footer is Morocco's Ramadan time, which the file's own
+        # transitions use only for a month a year; the rest is +01.
+        Africa/Casablanca | Africa/El_Aaiun) rule='<+01>-1' ;;
+        *) rule=$(tail -n 1 "$db/$name") ;;
+    esac
     case $rule in
         '' | *[!A-Za-z0-9.,:/+\<\>-]*)
             echo "zones.sh: no rule for $name" >&2
