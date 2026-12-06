@@ -415,11 +415,11 @@ impl App {
         };
     }
 
-    /// Sets alarm `index` (a new one, on, when None) to `minute`; the list
-    /// on it.
+    /// Sets alarm `index` (a new one when None) to `minute`, on: a one-off
+    /// alarm that has rung is used again by giving it a time. The list on it.
     fn set_alarm(&mut self, index: Option<usize>, minute: u16) -> Screen {
         match index.and_then(|i| self.settings.alarms.get_mut(i)) {
-            Some(a) => a.minute = minute,
+            Some(a) => *a = Alarm { minute, on: true },
             None => self.settings.alarms.push(Alarm { minute, on: true }),
         }
         self.settings.tidy_alarms();
@@ -774,7 +774,7 @@ mod tests {
         assert_eq!(a.settings.alarms, [Alarm { minute: HALF_TWELVE, on: true }]);
         assert!(a.save);
         assert_eq!(a.screen, Screen::Alarms { at: 0 });
-        // Off, then a new time keeps it off, then delete.
+        // Off, then a new time turns it on again, then delete.
         click(&mut a, 0);
         assert_eq!(a.screen, Screen::Alarm { index: 0, at: 0 });
         click(&mut a, 0);
@@ -786,7 +786,7 @@ mod tests {
         for t in 0..3 {
             click(&mut a, t);
         }
-        assert_eq!(a.settings.alarms, [Alarm { minute: 19 * 60 + 30, on: false }], "12 PM back five hours is 7 PM");
+        assert_eq!(a.settings.alarms, [Alarm { minute: 19 * 60 + 30, on: true }], "12 PM back five hours is 7 PM, on");
         click(&mut a, 0);
         turn(&mut a, 2, 0);
         click(&mut a, 0);

@@ -125,7 +125,8 @@ The chime repeats every minute until clicked; Home after.
 Clicking an alarm opens it: **On / Off**, **Time**, **Delete**, **Back**.
 Time is set hour, then minutes, then AM or PM on the ring, a click moving
 from one to the next. Add alarm goes straight to setting a time, and the new
-alarm is on.
+alarm is on. Giving an alarm a time turns it on too, so a one-off alarm
+that has rung is used again by setting its time.
 
 **Ringing.** At an alarm's time, from any screen (a running timer keeps
 running behind it): full brightness, the chime, "Alarm 12:30 PM", "over by"
