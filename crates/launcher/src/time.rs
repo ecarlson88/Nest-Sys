@@ -52,7 +52,8 @@ pub struct Found {
 }
 
 /// The zone in a TZif file such as `/etc/localtime`: the POSIX rule of its
-/// footer, and its name when it is a link into a `zoneinfo` folder.
+/// footer, and its name when it is a link into a `zoneinfo` folder. None for
+/// UTC.
 pub fn from_localtime(path: &Path) -> Option<Found> {
     let mut bytes = Vec::new();
     std::fs::File::open(path).ok()?.take(MAX_TZIF + 1).read_to_end(&mut bytes).ok()?;
@@ -62,7 +63,11 @@ pub fn from_localtime(path: &Path) -> Option<Found> {
     let body = bytes.strip_suffix(b"\n")?;
     let start = body.iter().rposition(|&b| b == b'\n')? + 1;
     let rule = std::str::from_utf8(&body[start..]).ok()?;
-    Zone::parse(rule)?;
+    // UTC is what an image ships when nobody set a zone: not an answer, so
+    // the lookup still runs.
+    if Zone::parse(rule)? == Zone::utc() {
+        return None;
+    }
     let name = std::fs::read_link(path).ok().and_then(|target| {
         let target = target.to_string_lossy().into_owned();
         let name = &target[target.rfind("zoneinfo/")? + "zoneinfo/".len()..];
@@ -156,6 +161,10 @@ mod tests {
         assert_eq!(from_localtime(f.path()), None);
         std::fs::write(f.path(), b"not a tzif file\nCST6\n").unwrap();
         assert_eq!(from_localtime(f.path()), None);
+        for utc in ["UTC0", "GMT0", "<+00>0"] {
+            std::fs::write(f.path(), tzif_with_footer(utc)).unwrap();
+            assert_eq!(from_localtime(f.path()), None, "{utc}: an image's default, not a zone picked");
+        }
     }
 
     #[cfg(unix)]
