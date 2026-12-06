@@ -32,7 +32,7 @@ sh crates/launcher/build-unit.sh             # build/nest-launcher-armv7
 cargo run -p launcher --bin nest-app -- --help
 ```
 
-Programs for the unit are static `armv7-unknown-linux-musleabihf` binaries, built with the `thermostat` profile; `build-unit.sh` uses cargo-zigbuild when there is one and Rust's own lld otherwise.
+Programs for the unit are static `armv7-unknown-linux-musleabihf` binaries, built with the `thermostat` profile; `build-unit.sh` uses cargo-zigbuild when there is one, and otherwise Rust's own lld with a C compiler for the target (the launcher's TLS compiles C).
 
 ## Coding Style & Naming Conventions
 

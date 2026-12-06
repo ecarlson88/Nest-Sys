@@ -66,7 +66,7 @@ fn err<T>(message: impl Into<String>) -> Result<T> {
 }
 
 /// Whether an error is a full volume's.
-fn is_no_space(error: &std::io::Error) -> bool {
+pub(crate) fn is_no_space(error: &std::io::Error) -> bool {
     #[cfg(unix)]
     if error.raw_os_error() == Some(libc::ENOSPC) {
         return true;
