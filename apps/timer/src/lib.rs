@@ -4,5 +4,6 @@
 
 pub mod app;
 pub mod chime;
+pub mod draw;
 pub mod settings;
 pub mod timer;
