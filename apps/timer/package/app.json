@@ -1,0 +1,1 @@
+{ "id": "timer", "name": "Timer", "version": "0.1.0", "exec": "bin/timer", "devices": ["diamond3"] }

@@ -2,7 +2,8 @@
 
 Agreed with Erik on 2026-12-06. A kitchen-style timer and a short list of
 alarms for the gen 3, run by the launcher like any other app
-([APPS.md](../../tools/launcher/APPS.md)). Not built yet. It needs local
+([APPS.md](../../tools/launcher/APPS.md)). Built ([PLAN.md](PLAN.md)); not
+yet tried on a unit. It needs local
 time from the launcher first ([TIME.md](../../tools/launcher/TIME.md)).
 
 ## Why
