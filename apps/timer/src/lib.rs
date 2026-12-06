@@ -3,4 +3,5 @@
 //! kept apart from the screen, ring and clock so that tests can drive them.
 
 pub mod chime;
+pub mod settings;
 pub mod timer;
