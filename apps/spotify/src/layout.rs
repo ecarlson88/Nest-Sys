@@ -7,16 +7,16 @@ use nest_ui::canvas::{Fonts, Weight};
 /// Spotify's green: the progress and volume rings and the selection.
 pub const GREEN: u32 = 0x1ed760;
 
-pub const ARTIST_Y: f32 = 88.0;
+pub const ARTIST_Y: f32 = 62.0;
 pub const ARTIST_SIZE: f32 = 24.0;
-pub const TRACK_Y: f32 = 126.0;
+pub const TRACK_Y: f32 = 98.0;
 pub const TRACK_SIZE: f32 = 30.0;
 /// Kept clear between a row's text and the round edge, on each side.
 pub const ROW_MARGIN: f32 = 20.0;
 
-pub const ART_CENTRE: (f32, f32) = (240.0, 252.0);
-pub const ART_R: f32 = 92.0;
-pub const RING_R: f32 = 93.0;
+pub const ART_CENTRE: (f32, f32) = (240.0, 240.0);
+pub const ART_R: f32 = 106.0;
+pub const RING_R: f32 = 107.0;
 pub const RING_W: f32 = 10.0;
 
 /// The controls' icons are this tall; a selected one is ringed this wide.
@@ -33,10 +33,10 @@ pub fn chord(y: f32, margin: f32) -> f32 {
 /// Where a control's icon is centred.
 pub fn control_at(c: Control) -> (f32, f32) {
     match c {
-        Control::Previous => (162.0, 392.0),
-        Control::PlayPause => (240.0, 410.0),
-        Control::Next => (318.0, 392.0),
-        Control::Volume => (82.0, 252.0),
+        Control::Previous => (148.0, 396.0),
+        Control::PlayPause => (240.0, 422.0),
+        Control::Next => (332.0, 396.0),
+        Control::Volume => (62.0, 240.0),
     }
 }
 
@@ -60,10 +60,10 @@ mod tests {
 
     #[test]
     fn controls_sit_where_the_mockup_has_them() {
-        assert_eq!(control_at(Control::Previous), (162.0, 392.0));
-        assert_eq!(control_at(Control::PlayPause), (240.0, 410.0));
-        assert_eq!(control_at(Control::Next), (318.0, 392.0));
-        assert_eq!(control_at(Control::Volume), (82.0, 252.0));
+        assert_eq!(control_at(Control::Previous), (148.0, 396.0));
+        assert_eq!(control_at(Control::PlayPause), (240.0, 422.0));
+        assert_eq!(control_at(Control::Next), (332.0, 396.0));
+        assert_eq!(control_at(Control::Volume), (62.0, 240.0));
     }
 
     #[test]

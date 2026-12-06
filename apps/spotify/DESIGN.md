@@ -117,16 +117,16 @@ While the setup screen is open, the app runs a small plain-HTTP server (like `ne
 
 As the approved mockup (v3), in face pixels on the 480 circle:
 
-- Artist row at y 88 (24 px, grey) and track row at y 126 (30 px, bold,
+- Artist row at y 62 (24 px, grey) and track row at y 98 (30 px, bold,
   white), each cut short with "…" to the circle's width at its height, less
   20 px a side.
-- Album art centred at (240, 252), radius 92, clipped round; a dark grey disc
+- Album art centred at (240, 240), radius 106, clipped round; a dark grey disc
   until it comes. Art is at most 512 KiB and 1024 px a side, cropped to its
-  centre square and scaled once to 184 px.
-- Progress ring: radius 93, 10 px, Spotify green `#1ed760`, from 12 o'clock,
+  centre square and scaled once to 212 px.
+- Progress ring: radius 107, 10 px, Spotify green `#1ed760`, from 12 o'clock,
   half under the art.
-- Controls (icons 28 px): Previous (162, 392), Play/Pause (240, 410), Next
-  (318, 392), Volume (82, 252). The selected one is ringed in green. During a
+- Controls (icons 28 px): Previous (148, 396), Play/Pause (240, 422), Next
+  (332, 396), Volume (62, 240). The selected one is ringed in green. During a
   hold, the bottom three make way for "Hold to exit".
 - Volume mode: art and ring at 15%, the level large over the art, the green
   volume ring around the edge, the Volume control filled green.
