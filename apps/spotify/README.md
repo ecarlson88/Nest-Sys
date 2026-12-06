@@ -58,8 +58,10 @@ Spotify sometimes sends a new refresh token; the app saves it in place.
 
 ## Putting it on a unit
 
-`package/` is the folder `nest-app pack` takes: `app.json`, and `icon.png`
-rendered at 256x256 from [`icon.svg`](icon.svg) (our own, not Spotify's).
+`package/` is the folder `nest-app pack` takes: `app.json`, and `icon.png`,
+Spotify's own green icon at 256x256 (this is a personal, non-commercial
+project, so it is kept here; check Spotify's brand guidelines before
+publishing it more widely).
 Raise `version` in [`package/app.json`](package/app.json) before packing a new
 one. From the repository root, after building as below:
 
@@ -75,11 +77,11 @@ An update keeps `credentials.json` and `logo.png` in the app's folder.
 
 Built and tested on a computer only. On the gen 3:
 
-- [ ] A real sign-in from Android Chrome and from iOS Safari: Spotify arriving
-      at the relay page, then the phone reaching `http://<unit>:8480/callback`.
+- [x] A real sign-in from Android Chrome (done on the unit); [ ] from iOS Safari.
 - [ ] The QR code's size and scan distance on the real display.
-- [ ] Playing, pause, skip and volume against a real account; the 5 s poll,
-      the art's memory and the binary size, measured.
+- [x] Playing, pause, skip and volume against a real account (volume greys out
+      on a phone, as Spotify says); [ ] the 5 s poll over time, the art's memory
+      and the binary size (about 2.1 MB; 12 MB resident), measured.
 - [ ] `APPS.md`'s "Before calling an app done", every line.
 - [ ] Spotify's brand guidelines, including a third-party app using their green.
 
