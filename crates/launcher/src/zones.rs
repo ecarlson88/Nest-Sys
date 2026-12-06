@@ -78,7 +78,9 @@ mod tests {
         assert_eq!(rule_of("America/Chicago"), Some("CST6CDT,M3.2.0,M11.1.0"));
         assert_eq!(rule_of("Mars/Base"), None);
         // Zones the IP lookup names that zone1970.tab merges into others.
-        for name in ["Europe/Amsterdam", "Europe/Stockholm", "Asia/Kuala_Lumpur", "Atlantic/Reykjavik", "America/Nassau"] {
+        for name in
+            ["Europe/Amsterdam", "Europe/Stockholm", "Asia/Kuala_Lumpur", "Atlantic/Reykjavik", "America/Nassau"]
+        {
             assert!(rule_of(name).is_some(), "{name}");
         }
         // Morocco's footer is its Ramadan time; the rest of the year is +01.
