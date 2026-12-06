@@ -288,9 +288,9 @@ mod tests {
     fn progress_ring_shows_green_at_its_fraction() {
         let a = app_with(Outcome::Player(Some(playback(50_000, true))), None);
         let c = render(&a, None, 0);
-        let (x, y) = around_art(96.0, 45.0);
+        let (x, y) = around_art(109.0, 45.0);
         assert_eq!(c.get(x, y), GREEN);
-        let (x, y) = around_art(96.0, 135.0);
+        let (x, y) = around_art(109.0, 135.0);
         assert_eq!(c.get(x, y), BG);
     }
 
