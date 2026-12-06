@@ -11,7 +11,7 @@ use nest_ui::clock::Local;
 use nest_ui::input::{Event, ListGear};
 use nest_ui::Sound;
 
-use crate::settings::Settings;
+use crate::settings::{Alarm, Settings, ALARMS};
 use crate::timer::{step, Countdown, FIRST_MS};
 
 /// The menu goes back to the timer after this long untouched.
@@ -52,6 +52,36 @@ pub enum HomeRow {
     Recent(u64),
     NewTimer,
     Alarms,
+}
+
+/// A row of the Alarms list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlarmRow {
+    /// An alarm, by its place in the settings.
+    Alarm(usize),
+    Add,
+    Back,
+}
+
+/// A row of one alarm's page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlarmItem {
+    OnOff,
+    Time,
+    Delete,
+    Back,
+}
+
+impl AlarmItem {
+    pub fn label(self, on: bool) -> &'static str {
+        match (self, on) {
+            (AlarmItem::OnOff, true) => "Turn off",
+            (AlarmItem::OnOff, false) => "Turn on",
+            (AlarmItem::Time, _) => "Time",
+            (AlarmItem::Delete, _) => "Delete",
+            (AlarmItem::Back, _) => "Back",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,6 +165,7 @@ pub struct App {
 
 impl App {
     pub const MENU: [MenuItem; 3] = [MenuItem::Resume, MenuItem::Restart, MenuItem::Cancel];
+    pub const ALARM: [AlarmItem; 4] = [AlarmItem::OnOff, AlarmItem::Time, AlarmItem::Delete, AlarmItem::Back];
 
     pub fn new(settings: Settings, face_after_ms: u64, now_ms: u64) -> App {
         App {
@@ -167,6 +198,23 @@ impl App {
     /// The timer is there and not paused.
     pub fn counting(&self) -> bool {
         self.timer.is_some_and(|t| !t.is_paused())
+    }
+
+    /// Alarms' rows, then Add alarm while there is room, then Back.
+    pub fn alarm_rows(&self) -> Vec<AlarmRow> {
+        let mut rows: Vec<AlarmRow> = (0..self.settings.alarms.len()).map(AlarmRow::Alarm).collect();
+        if self.settings.alarms.len() < ALARMS {
+            rows.push(AlarmRow::Add);
+        }
+        rows.push(AlarmRow::Back);
+        rows
+    }
+
+    /// The alarm that rings next after `local`, if one is on.
+    pub fn next_alarm(&self, local: &Local) -> Option<Alarm> {
+        let now = local.hour as u16 * 60 + local.minute as u16;
+        let ahead = |a: &Alarm| (a.minute + 1440 - now - 1) % 1440;
+        self.settings.alarms.iter().filter(|a| a.on).min_by_key(|a| ahead(a)).copied()
     }
 
     pub fn light(&self, _now_ms: u64) -> Light {
@@ -220,7 +268,23 @@ impl App {
             }
             self.alert(Alert::TimerUp, now_ms);
         }
+        if let (Some(was), Some(now)) = (self.last_local, local) {
+            if (was.hour, was.minute) != (now.hour, now.minute) {
+                let minute = now.hour as u16 * 60 + now.minute as u16;
+                let due = self.settings.alarms.iter().position(|a| a.on && a.minute == minute);
+                if let Some(i) = due {
+                    self.settings.alarms[i].on = false;
+                    self.save = true;
+                    self.alert(Alert::Alarm { minute }, now_ms);
+                }
+            }
+        }
         self.last_local = local;
+        let idle = now_ms.saturating_sub(self.touched_ms) >= self.face_after_ms;
+        if !self.face && idle && self.alerts.is_empty() && !self.counting() {
+            self.face = true;
+            self.gear.clear();
+        }
         if !self.alerts.is_empty() && now_ms.saturating_sub(self.chimed_ms) >= CHIME_EVERY_MS {
             self.chimed_ms = now_ms;
             self.out.push(Cue::Chime);
@@ -254,6 +318,17 @@ impl App {
                 Screen::Set { ms: to }
             }
             Screen::Menu { at } => Screen::Menu { at: self.list(at, App::MENU.len(), detents) },
+            Screen::Alarms { at } => Screen::Alarms { at: self.list(at, self.alarm_rows().len(), detents) },
+            Screen::Alarm { index, at } => Screen::Alarm { index, at: self.list(at, App::ALARM.len(), detents) },
+            Screen::AlarmTime { index, field, hour, minute, pm } => {
+                let (hour, minute, pm) = match field {
+                    Field::Hour => ((hour as i32 - 1 + detents).rem_euclid(12) as u8 + 1, minute, pm),
+                    Field::Minute => (hour, (minute as i32 + detents).rem_euclid(60) as u8, pm),
+                    Field::AmPm => (hour, minute, pm ^ (detents % 2 != 0)),
+                };
+                self.out.push(Cue::Sound(Sound::Tick));
+                Screen::AlarmTime { index, field, hour, minute, pm }
+            }
             other => other,
         };
     }
@@ -286,10 +361,71 @@ impl App {
                 }
             }
             Screen::Menu { at } => self.choose(App::MENU[at], now_ms),
-            Screen::Alarms { .. } | Screen::Alarm { .. } | Screen::AlarmTime { .. } => {
-                self.screen = Screen::Home { at: 0 }
+            Screen::Alarms { at } => {
+                self.screen = match self.alarm_rows()[at] {
+                    AlarmRow::Alarm(index) => Screen::Alarm { index, at: 0 },
+                    AlarmRow::Add => {
+                        Screen::AlarmTime { index: None, field: Field::Hour, hour: 7, minute: 0, pm: false }
+                    }
+                    AlarmRow::Back => self.home_on_alarms(),
+                }
+            }
+            Screen::Alarm { index, at } => self.alarm_item(index, App::ALARM[at]),
+            Screen::AlarmTime { index, field, hour, minute, pm } => {
+                let next = match field {
+                    Field::Hour => Some(Field::Minute),
+                    Field::Minute => Some(Field::AmPm),
+                    Field::AmPm => None,
+                };
+                self.screen = match next {
+                    Some(field) => Screen::AlarmTime { index, field, hour, minute, pm },
+                    None => self.set_alarm(index, (hour % 12 + if pm { 12 } else { 0 }) as u16 * 60 + minute as u16),
+                };
             }
         }
+    }
+
+    /// Home, on its Alarms row.
+    fn home_on_alarms(&self) -> Screen {
+        Screen::Home { at: self.home_rows().len() - 1 }
+    }
+
+    fn alarm_item(&mut self, index: usize, item: AlarmItem) {
+        let Some(alarm) = self.settings.alarms.get(index).copied() else {
+            self.screen = Screen::Alarms { at: 0 };
+            return;
+        };
+        self.screen = match item {
+            AlarmItem::OnOff => {
+                self.settings.alarms[index].on = !alarm.on;
+                self.save = true;
+                Screen::Alarm { index, at: 0 }
+            }
+            AlarmItem::Time => {
+                let (h, minute) = ((alarm.minute / 60) as u8, (alarm.minute % 60) as u8);
+                let hour = if h % 12 == 0 { 12 } else { h % 12 };
+                Screen::AlarmTime { index: Some(index), field: Field::Hour, hour, minute, pm: h >= 12 }
+            }
+            AlarmItem::Delete => {
+                self.settings.alarms.remove(index);
+                self.save = true;
+                Screen::Alarms { at: index.min(self.alarm_rows().len() - 1) }
+            }
+            AlarmItem::Back => Screen::Alarms { at: index },
+        };
+    }
+
+    /// Sets alarm `index` (a new one, on, when None) to `minute`; the list
+    /// on it.
+    fn set_alarm(&mut self, index: Option<usize>, minute: u16) -> Screen {
+        match index.and_then(|i| self.settings.alarms.get_mut(i)) {
+            Some(a) => a.minute = minute,
+            None => self.settings.alarms.push(Alarm { minute, on: true }),
+        }
+        self.settings.tidy_alarms();
+        self.save = true;
+        let at = self.settings.alarms.iter().position(|a| a.minute == minute).unwrap_or(0);
+        Screen::Alarms { at }
     }
 
     fn hold_released(&mut self) {
@@ -298,6 +434,14 @@ impl App {
             Screen::Set { .. } => Screen::Home { at: 0 },
             Screen::Running => Screen::Menu { at: 0 },
             Screen::Menu { .. } => Screen::Running,
+            Screen::Alarms { .. } => self.home_on_alarms(),
+            Screen::Alarm { index, .. } => Screen::Alarms { at: index },
+            Screen::AlarmTime { index, field, hour, minute, pm } => match (field, index) {
+                (Field::AmPm, _) => Screen::AlarmTime { index, field: Field::Minute, hour, minute, pm },
+                (Field::Minute, _) => Screen::AlarmTime { index, field: Field::Hour, hour, minute, pm },
+                (Field::Hour, Some(index)) => Screen::Alarm { index, at: 1 },
+                (Field::Hour, None) => Screen::Alarms { at: self.settings.alarms.len() },
+            },
             other => other,
         };
     }
@@ -527,6 +671,211 @@ mod tests {
         click(&mut a, 0);
         assert_eq!(a.timer.unwrap().length_ms(), 10_000);
         assert_eq!(a.settings.recents, [600_000]);
+    }
+
+    fn at(h: u8, m: u8) -> Option<Local> {
+        Some(Local { year: 2026, month: 12, day: 7, weekday: 1, hour: h, minute: m, second: 0 })
+    }
+
+    fn with_alarms(alarms: &[(u16, bool)]) -> App {
+        let alarms = alarms.iter().map(|&(minute, on)| Alarm { minute, on }).collect();
+        App::new(Settings { alarms, ..Default::default() }, 60_000, 0)
+    }
+
+    const HALF_TWELVE: u16 = 12 * 60 + 30;
+
+    #[test]
+    fn an_alarm_rings_in_its_minute_and_turns_off() {
+        let mut a = with_alarms(&[(HALF_TWELVE, true)]);
+        a.tick(1_000, at(12, 29));
+        assert!(a.alerts.is_empty());
+        a.tick(2_000, at(12, 30));
+        assert_eq!(a.alerts.front(), Some(&(Alert::Alarm { minute: HALF_TWELVE }, 2_000)));
+        assert!(!a.settings.alarms[0].on && a.save);
+        assert_eq!(sounds(&mut a), [Cue::Chime]);
+        a.tick(3_000, at(12, 30));
+        assert_eq!(a.alerts.len(), 1, "once");
+    }
+
+    #[test]
+    fn nothing_rings_until_the_clock_is_set() {
+        let mut a = with_alarms(&[(HALF_TWELVE, true)]);
+        for t in 0..5 {
+            a.tick(t * 1_000, None);
+        }
+        a.tick(6_000, at(12, 30));
+        assert!(a.alerts.is_empty(), "the first time known only starts the count");
+        a.tick(70_000, at(12, 31));
+        assert!(a.alerts.is_empty());
+        assert!(a.settings.alarms[0].on, "it waits for tomorrow");
+    }
+
+    #[test]
+    fn alerts_queue_one_after_another() {
+        let mut a = with_alarms(&[(HALF_TWELVE, true)]);
+        a.settings.recents = vec![60_000];
+        a.tick(0, at(12, 29));
+        click(&mut a, 0);
+        a.tick(60_000, at(12, 30));
+        assert_eq!(a.alerts.len(), 2, "{:?}", a.alerts);
+        click(&mut a, 61_000);
+        assert_eq!(a.alerts.len(), 1);
+        click(&mut a, 62_000);
+        assert!(a.alerts.is_empty());
+        assert_eq!((a.screen, a.timer), (Screen::Home { at: 0 }, None));
+    }
+
+    #[test]
+    fn an_alarm_over_a_running_timer_goes_back_to_it() {
+        let mut a = with_alarms(&[(HALF_TWELVE, true)]);
+        a.settings.recents = vec![600_000];
+        a.tick(0, at(12, 29));
+        click(&mut a, 0);
+        a.tick(30_000, at(12, 30));
+        click(&mut a, 31_000);
+        assert_eq!(a.screen, Screen::Running);
+        assert!(a.counting(), "the timer ran on behind it");
+    }
+
+    #[test]
+    fn alarms_across_daylight_saving() {
+        let mut a = with_alarms(&[(2 * 60 + 30, true), (60 + 30, true)]);
+        // Spring forward: 1:59 then 3:00.
+        a.tick(0, at(1, 59));
+        a.tick(60_000, at(3, 0));
+        assert!(a.alerts.is_empty());
+        assert!(a.settings.alarms.iter().all(|x| x.on));
+        // Fall back: 1:29, 1:30 rings; 1:59, back to 1:00, 1:30 again does not.
+        a.tick(120_000, at(1, 29));
+        a.tick(180_000, at(1, 30));
+        assert_eq!(a.alerts.len(), 1);
+        click(&mut a, 181_000);
+        a.tick(240_000, at(1, 59));
+        a.tick(300_000, at(1, 0));
+        a.tick(360_000, at(1, 30));
+        assert!(a.alerts.is_empty());
+    }
+
+    #[test]
+    fn alarm_list_add_edit_delete() {
+        let mut a = app();
+        turn(&mut a, 1, 0);
+        click(&mut a, 0);
+        assert_eq!(a.screen, Screen::Alarms { at: 0 }, "Add alarm first when there are none");
+        click(&mut a, 0);
+        assert_eq!(a.screen, Screen::AlarmTime { index: None, field: Field::Hour, hour: 7, minute: 0, pm: false });
+        a.handle(Event::Turn(5), 0);
+        click(&mut a, 0);
+        a.handle(Event::Turn(30), 0);
+        click(&mut a, 0);
+        a.handle(Event::Turn(1), 0);
+        assert!(matches!(a.screen, Screen::AlarmTime { field: Field::AmPm, hour: 12, minute: 30, pm: true, .. }));
+        click(&mut a, 0);
+        assert_eq!(a.settings.alarms, [Alarm { minute: HALF_TWELVE, on: true }]);
+        assert!(a.save);
+        assert_eq!(a.screen, Screen::Alarms { at: 0 });
+        // Off, then a new time keeps it off, then delete.
+        click(&mut a, 0);
+        assert_eq!(a.screen, Screen::Alarm { index: 0, at: 0 });
+        click(&mut a, 0);
+        assert!(!a.settings.alarms[0].on);
+        turn(&mut a, 1, 0);
+        click(&mut a, 0);
+        assert!(matches!(a.screen, Screen::AlarmTime { index: Some(0), hour: 12, minute: 30, pm: true, .. }));
+        a.handle(Event::Turn(-5), 0);
+        for t in 0..3 {
+            click(&mut a, t);
+        }
+        assert_eq!(a.settings.alarms, [Alarm { minute: 19 * 60 + 30, on: false }], "12 PM back five hours is 7 PM");
+        click(&mut a, 0);
+        turn(&mut a, 2, 0);
+        click(&mut a, 0);
+        assert!(a.settings.alarms.is_empty());
+        assert_eq!(a.screen, Screen::Alarms { at: 0 });
+    }
+
+    #[test]
+    fn the_add_row_goes_at_six_alarms() {
+        let mut a = with_alarms(&[(60, true), (120, true), (180, true), (240, true), (300, true), (360, true)]);
+        a.screen = Screen::Alarms { at: 0 };
+        turn(&mut a, 10, 0);
+        assert_eq!(a.screen, Screen::Alarms { at: 6 }, "six alarms then Back");
+        click(&mut a, 0);
+        assert_eq!(a.screen, Screen::Home { at: 1 }, "back to the Alarms row");
+    }
+
+    #[test]
+    fn holds_back_out_of_the_alarm_screens() {
+        let mut a = with_alarms(&[(HALF_TWELVE, true)]);
+        a.screen = Screen::AlarmTime { index: Some(0), field: Field::Minute, hour: 12, minute: 30, pm: true };
+        hold(&mut a, 0);
+        assert!(matches!(a.screen, Screen::AlarmTime { field: Field::Hour, .. }));
+        hold(&mut a, 2_000);
+        assert_eq!(a.screen, Screen::Alarm { index: 0, at: 1 });
+        hold(&mut a, 4_000);
+        assert_eq!(a.screen, Screen::Alarms { at: 0 });
+        hold(&mut a, 6_000);
+        assert_eq!(a.screen, Screen::Home { at: 1 });
+        assert_eq!(a.settings.alarms[0].minute, HALF_TWELVE, "nothing changed");
+    }
+
+    #[test]
+    fn the_face_comes_after_screen_off_and_not_while_counting() {
+        let mut a = App::new(Settings { recents: vec![600_000], ..Default::default() }, 30_000, 0);
+        a.tick(29_999, None);
+        assert_eq!((a.face, a.light(29_999)), (false, Light::Normal));
+        a.tick(30_000, None);
+        assert_eq!((a.face, a.light(30_000)), (true, Light::Dim));
+        a.handle(Event::Turn(1), 40_000);
+        click(&mut a, 40_000);
+        assert!(a.counting());
+        a.tick(500_000, None);
+        assert!(!a.face, "never while counting");
+        click(&mut a, 500_000);
+        a.tick(529_999, None);
+        assert!(!a.face);
+        a.tick(530_000, None);
+        assert!(a.face, "paused, it goes to the face");
+        a.tick(1_000_000, None);
+        assert!(a.face && a.alerts.is_empty());
+    }
+
+    #[test]
+    fn an_alert_lights_the_face_up() {
+        let mut a = with_alarms(&[(HALF_TWELVE, true)]);
+        a.tick(0, at(12, 29));
+        a.tick(60_000, at(12, 29));
+        assert!(a.face);
+        a.tick(70_000, at(12, 30));
+        assert_eq!((a.face, a.light(70_000)), (false, Light::Normal));
+        a.tick(1_000_000, at(12, 45));
+        assert!(!a.face, "not while an alert shows");
+    }
+
+    #[test]
+    fn the_first_input_on_the_face_only_wakes() {
+        let mut a = with_recents(&[600_000]);
+        a.tick(60_000, None);
+        assert!(a.face);
+        sounds(&mut a);
+        turn(&mut a, 1, 61_000);
+        assert_eq!((a.face, a.screen), (false, Screen::Home { at: 0 }));
+        assert!(a.out.is_empty());
+        a.tick(200_000, None);
+        click(&mut a, 200_000);
+        assert_eq!((a.face, a.screen, a.timer), (false, Screen::Home { at: 0 }, None));
+        a.tick(400_000, None);
+        long_hold(&mut a, 400_000);
+        assert!(a.quit, "a hold still builds from the face");
+    }
+
+    #[test]
+    fn the_next_alarm_is_the_soonest_on_wrapping_past_midnight() {
+        let a = with_alarms(&[(7 * 60, true), (HALF_TWELVE, true), (22 * 60, false)]);
+        assert_eq!(a.next_alarm(&at(8, 0).unwrap()).map(|x| x.minute), Some(HALF_TWELVE));
+        assert_eq!(a.next_alarm(&at(12, 30).unwrap()).map(|x| x.minute), Some(7 * 60), "its own minute is past");
+        assert_eq!(a.next_alarm(&at(23, 0).unwrap()).map(|x| x.minute), Some(7 * 60));
+        assert_eq!(app().next_alarm(&at(8, 0).unwrap()), None);
     }
 
     #[test]
