@@ -4,7 +4,7 @@
 //! its name, its neighbours smaller and fainter, dots for where it is.
 
 use nest_ui::canvas::{mix, Canvas, Weight};
-use nest_ui::look::{dots, drum, edge, status, Motion, ACCENT, BG, C, DIM, DIM2, EDIT, FG, RED, TRACK};
+use nest_ui::look::{dots, drum_ends, edge, status, Motion, ACCENT, BG, C, DIM, DIM2, EDIT, FG, RED, TRACK};
 
 use crate::home::{Entry, Home, Mode, Row, BUMP_MS, ROWS};
 use crate::shelf::{Can, Row as ShelfRow};
@@ -235,8 +235,8 @@ fn settings(home: &Home, row: usize, editing: bool, canvas: &mut Canvas, m: &mut
         canvas.text_centred(C, 80.0, "Settings", 30.0, Weight::Bold, 300.0, FG);
     }
     let rows: Vec<String> = ROWS.iter().map(|&r| row_text(home, r)).collect();
-    let pos = m.drum("settings", rows.len(), row);
-    drum(canvas, &rows, pos, TRACK, if editing { EDIT } else { FG });
+    let pos = m.slide("settings", rows.len(), row);
+    drum_ends(canvas, &rows, pos, TRACK, if editing { EDIT } else { FG });
     let help = match (editing, ROWS[row]) {
         (true, _) => "Turn to change, click when done",
         (false, Row::Back) => "Click to go back",
@@ -282,8 +282,8 @@ fn get_apps(home: &Home, row: usize, canvas: &mut Canvas, m: &mut Motion) {
     let mut names: Vec<String> = rows.iter().map(|r| r.name.clone()).collect();
     names.push("Back".into());
     let row = row.min(names.len() - 1);
-    let pos = m.drum("get-apps", names.len(), row);
-    drum(canvas, &names, pos, TRACK, FG);
+    let pos = m.slide("get-apps", names.len(), row);
+    drum_ends(canvas, &names, pos, TRACK, FG);
     if let Some(r) = rows.get(row) {
         let (text, colour) = row_state(r);
         canvas.text_centred(C, 384.0, &text, 20.0, Weight::Regular, 320.0, colour);

@@ -172,16 +172,29 @@ pub fn status(canvas: &mut Canvas, title: &str, detail: &str) {
 /// of `pill`, in `rgb`; one row above and one below, smaller and fainter.
 /// A row rolling in or out fades over the last half row of its turn.
 pub fn drum(canvas: &mut Canvas, rows: &[String], pos: f32, pill: u32, rgb: u32) {
+    drum_rows(canvas, rows, pos, pill, rgb, true);
+}
+
+/// [`drum`] for a list that does not wrap: nothing above the first row or
+/// below the last. `pos` is the row's own place, as [`Motion::slide`] gives.
+pub fn drum_ends(canvas: &mut Canvas, rows: &[String], pos: f32, pill: u32, rgb: u32) {
+    drum_rows(canvas, rows, pos, pill, rgb, false);
+}
+
+fn drum_rows(canvas: &mut Canvas, rows: &[String], pos: f32, pill: u32, rgb: u32, wrap: bool) {
     let n = rows.len() as i64;
     if n == 0 {
         return;
     }
     canvas.line(90.0, 240.0, 390.0, 240.0, 78.0, pill);
-    // Each row once: a window of at most n rows around the middle.
     let base = pos.round() as i64;
-    let (lo, hi) = if n >= 7 {
+    let (lo, hi) = if !wrap {
+        // Only the rows there are.
+        ((base - 3).max(0), (base + 3).min(n - 1))
+    } else if n >= 7 {
         (base - 3, base + 3)
     } else {
+        // Each row once: a window of at most n rows around the middle.
         let lo = base - ((n - 1) / 2).min(2);
         (lo, lo + n.min(5) - 1)
     };
@@ -290,6 +303,30 @@ mod tests {
         a.dt = 1.0;
         // From the last row to the first is one step on, not four back.
         assert_eq!(a.drum("w", 5, 0), 5.0);
+    }
+
+    /// Pixels in rows y0..y1 that are not the background.
+    fn lit(c: &Canvas, y0: usize, y1: usize) -> usize {
+        (y0..y1).flat_map(|y| (0..FACE).map(move |x| (x, y))).filter(|&(x, y)| c.get(x, y) != BG).count()
+    }
+
+    #[test]
+    fn a_drum_that_does_not_wrap_shows_nothing_past_its_ends() {
+        let rows: Vec<String> = ["One", "Two", "Three", "Four"].iter().map(|s| s.to_string()).collect();
+        let draw = |wrap: bool, pos: f32| {
+            let mut c = Canvas::new(FACE);
+            c.clear(BG);
+            drum_rows(&mut c, &rows, pos, BG, FG, wrap);
+            c
+        };
+        // On the first row, the wrapping drum shows the last row above it.
+        assert!(lit(&draw(true, 0.0), 0, 190) > 0);
+        assert_eq!(lit(&draw(false, 0.0), 0, 190), 0);
+        // On the last row, nothing below it.
+        assert!(lit(&draw(true, 3.0), 290, FACE) > 0);
+        assert_eq!(lit(&draw(false, 3.0), 290, FACE), 0);
+        // The row past the middle is still there.
+        assert!(lit(&draw(false, 0.0), 290, FACE) > 0);
     }
 
     #[test]
