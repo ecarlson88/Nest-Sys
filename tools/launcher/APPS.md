@@ -79,7 +79,8 @@ case. `.boot` is taken, as are names that begin with a dot.
 Square, at most 512x512, with transparency; 256x256 is plenty. Drawn on
 black, about 183 pixels across in the middle of the list. Without one the
 list shows the name's initials. **Do not commit other companies' logos to
-this repository** (it is public); put them on the unit only.
+this repository** (it is public); put them on the unit only. The one
+exception is Spotify's icon in `apps/spotify/package/`.
 
 ## What the launcher promises
 
