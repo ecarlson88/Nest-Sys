@@ -19,15 +19,15 @@ the click to choose one.
 
 ## Status
 
-| Part                      | State                                                                          |
-| ------------------------- | ------------------------------------------------------------------------------ |
-| Launcher                  | Boots on a gen 3 in place of nlclient. Tried on a spare unit on USB power.     |
-| App packages (`nest-app`) | Built and tested on a computer. Not yet tried on a unit.                       |
-| Pomodoro app              | Built and tested on a computer. Not yet tried on a unit.                       |
-| Timer app                 | Built and tested on a computer. Not yet tried on a unit.                       |
-| Q-SYS app                 | Runs on a unit. Tried against Designer's emulation only, no real Core.         |
-| Spotify app               | Screens, Web API client and sign-in by QR code built; not yet tried on a unit. |
-| Planned apps              | Issues with their notes: OpenAVC, Crestron, Extron, USB macropad, …            |
+| Part                      | State                                                                      |
+| ------------------------- | -------------------------------------------------------------------------- |
+| Launcher                  | Boots on a gen 3 in place of nlclient. Tried on a spare unit on USB power. |
+| App packages (`nest-app`) | Built and tested on a computer. Not yet tried on a unit.                   |
+| Pomodoro app              | Built and tested on a computer. Not yet tried on a unit.                   |
+| Timer app                 | Built and tested on a computer. Not yet tried on a unit.                   |
+| Q-SYS app                 | Runs on a unit. Tried against Designer's emulation only, no real Core.     |
+| Spotify app               | Runs on a unit: sign-in, playback and volume work. A few checks left.      |
+| Planned apps              | Issues with their notes: OpenAVC, Crestron, Extron, USB macropad, …        |
 
 Only the **3rd generation** (`diamond3`) is supported, powered over USB with
 no base. Light and presence sensors aren't used: a turn or a click wakes the

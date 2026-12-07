@@ -6,10 +6,11 @@ What it does and why is in [DESIGN.md](DESIGN.md); how it is built, in
 [PLAN.md](PLAN.md). The rules every launcher app keeps are in
 [APPS.md](../../tools/launcher/APPS.md).
 
-**Status: M4, you can sign in from your phone.** On a unit the app shows a
-QR code, you scan it, and the phone does the rest; then the app talks to
-Spotify's Web API. The simulator still answers with one made-up track and a
-test image as its art, made for this repository.
+**Status: runs on a unit.** Sign-in by QR code from Android Chrome, and play,
+pause, skip and volume against a real account, all work on a gen 3. The checks
+still to do on a unit are in [#28](https://github.com/ecarlson88/Nest-Sys/issues/28).
+The simulator still answers with one made-up track and a test image as its
+art, made for this repository.
 
 ## In a browser
 
@@ -28,7 +29,7 @@ is then on 127.0.0.1:8481).
 Spotify's logo is its trademark, so it is not in this repository. To show it,
 put a PNG named `logo.png` (transparent, at most 512 px a side; it is drawn
 160 px across) in the app's folder on the unit, `/media/data/apps/spotify/`.
-Without it, the app writes "Spotify". Check Spotify's brand guidelines first.
+Without it, the app writes "Spotify".
 
 ## Signing in
 
@@ -60,8 +61,7 @@ Spotify sometimes sends a new refresh token; the app saves it in place.
 
 `package/` is the folder `nest-app pack` takes: `app.json`, and `icon.png`,
 Spotify's own green icon at 256x256 (this is a personal, non-commercial
-project, so it is kept here; check Spotify's brand guidelines before
-publishing it more widely).
+project, so it is kept here).
 Raise `version` in [`package/app.json`](package/app.json) before packing a new
 one. From the repository root, after building as below:
 
@@ -73,17 +73,15 @@ cargo run -p launcher --bin nest-app -- install <unit> .work/spotify.nestapp
 
 An update keeps `credentials.json` and `logo.png` in the app's folder.
 
-## Still to do on the unit
+## Tried on the unit
 
-Built and tested on a computer only. On the gen 3:
+On a gen 3: a real sign-in from Android Chrome, and playing, pause, skip and
+volume against a real account (volume greys out on a phone, as Spotify says).
+The binary is about 2.1 MB and uses about 12 MB resident.
 
-- [x] A real sign-in from Android Chrome (done on the unit); [ ] from iOS Safari.
-- [ ] The QR code's size and scan distance on the real display.
-- [x] Playing, pause, skip and volume against a real account (volume greys out
-      on a phone, as Spotify says); [ ] the 5 s poll over time, the art's memory
-      and the binary size (about 2.1 MB; 12 MB resident), measured.
-- [ ] `APPS.md`'s "Before calling an app done", every line.
-- [ ] Spotify's brand guidelines, including a third-party app using their green.
+Still to check, at low priority, in [#28](https://github.com/ecarlson88/Nest-Sys/issues/28):
+sign-in from iOS Safari, the poll and memory over a long run, and `APPS.md`'s
+"Before calling an app done".
 
 ## Building for the unit
 
