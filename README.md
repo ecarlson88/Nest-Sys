@@ -27,7 +27,8 @@ the click to choose one.
 | Timer app                 | Built and tested on a computer. Not yet tried on a unit.                   |
 | Q-SYS app                 | Runs on a unit. Tried against Designer's emulation only, no real Core.     |
 | Spotify app               | Runs on a unit: sign-in, playback and volume work. A few checks left.      |
-| Planned apps              | Issues with their notes: OpenAVC, Crestron, Extron, USB macropad, …        |
+| Macropad app              | Phase 0: a read-only probe of the unit's USB gadget. No app yet.           |
+| Planned apps              | Issues with their notes: OpenAVC, Crestron, Extron, …                      |
 
 Only the **3rd generation** (`diamond3`) is supported, powered over USB with
 no base. Light and presence sensors aren't used: a turn or a click wakes the

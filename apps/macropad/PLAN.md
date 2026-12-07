@@ -34,10 +34,12 @@
 ### Task 1: The report
 
 **Files:**
+
 - Create: `apps/macropad/tools/probe.sh`
 - Test: `apps/macropad/tools/probe-test.sh`
 
 **Interfaces:**
+
 - Produces: the CLI and environment in Global Constraints; `on_unit()` (as `install-unit.sh`'s: `ssh ${SSH_OPTS:-} "root@$unit" "$@"`); `$out` = `$NEST_BUILD/macropad-probe`; `release` (the unit's kernel release, read once, used by Task 2).
 
 - [ ] **Step 1: Write the test.** `probe-test.sh` sources `crates/launcher/tests/boot/lib.sh` (`ok`, `no`, `is`, `done_testing`) and puts a fake `ssh` first on `PATH` that runs its last argument with `dash -c`, passing stdin through (as `host.sh`'s). `NEST_FAKE_SSH_FAIL=1` makes it exit 255. It builds stand-in unit `full` with:
@@ -56,6 +58,7 @@
   - `bare`: exit 0; `report.txt` has `missing` under `== kernel config ==` and under `== g_acm_ms parameters ==`.
   - `NEST_FAKE_SSH_FAIL=1`: exit 1, and no `report.txt`.
   - No argument: exit 2.
+
 - [ ] **Step 2: Run it and see it fail.** Run `dash apps/macropad/tools/probe-test.sh`. Expected: FAIL lines (no probe.sh yet).
 - [ ] **Step 3: Write `probe.sh`.** Usage check, then `on_unit true </dev/null` or print `cannot reach root@$unit over ssh` and exit 1. Build the report in `$out.new/` and rename it to `$out` only at the end, so a failed run leaves no half report. Feed one read-only heredoc to `on_unit "R='${NEST_UNIT_ROOT:-}' sh -s"`. It has a helper `section TITLE COMMAND` that prints the title line, then the command's output, or `missing` if the command fails or prints nothing. Sections, in this order:
   - `kernel`: osrelease and `/proc/version`
@@ -74,16 +77,19 @@
   - `kernel crcs`: `grep -c __crc_` in kallsyms
 
   The `__crc_` lines themselves go to `kernel-crcs.txt` through a second `on_unit` call, so they stay out of the report.
+
 - [ ] **Step 4: Run it and see it pass.** Run `dash apps/macropad/tools/probe-test.sh`. Expected: all `ok`. Then `pre-commit run --files apps/macropad/tools/probe.sh apps/macropad/tools/probe-test.sh` passes.
 - [ ] **Step 5: Commit.** `git add apps/macropad/tools/probe.sh apps/macropad/tools/probe-test.sh`, then `git commit -m "macropad: add a read-only probe of the unit's usb gadget"`.
 
 ### Task 2: The modules, copied back
 
 **Files:**
+
 - Modify: `apps/macropad/tools/probe.sh`
 - Test: `apps/macropad/tools/probe-test.sh`
 
 **Interfaces:**
+
 - Consumes: `on_unit`, `$out`, `release` from Task 1.
 - Produces: `$out/modules/<name>.ko`, and a report section `== modules copied ==` with one line per module: `<name>: copied, <vermagic line>`, `<name>: not on the unit`, or `<name>: did not arrive whole`.
 
@@ -99,10 +105,12 @@
 ### Task 3: Redaction
 
 **Files:**
+
 - Modify: `apps/macropad/tools/probe.sh`
 - Test: `apps/macropad/tools/probe-test.sh`
 
 **Interfaces:**
+
 - Consumes: `$out.new/report.txt` before the rename.
 - Produces: a redacted `report.txt`, and a last line in it: `Serial numbers, MAC addresses and the unit's address were taken out.`
 
@@ -112,6 +120,7 @@
   - `18:b4:30:aa:bb:cc` in a `dmesg` stand-in: a `dmesg` script on the fake PATH that prints one gadget line with it
 
   Run with the unit address `10.9.8.7`, which the fake ssh ignores. Expected: `report.txt` contains none of `SERIAL0123456789`, `18:b4:30:aa:bb:cc` or `10.9.8.7`, and still contains `iSerialNumber=` and `4.1.15-test`.
+
 - [ ] **Step 2: Run them and see them fail.** Run `dash apps/macropad/tools/probe-test.sh`. Expected: FAIL on the redaction checks.
 - [ ] **Step 3: Add `redact FILE`.** A `sed -E` on the PC with three rules:
   - the value after `iSerialNumber=`, `SerialNumber=`, `serial=` or `serial:` (case-insensitive) becomes `<removed>`
@@ -123,6 +132,7 @@
 ### Task 4: The app's notes
 
 **Files:**
+
 - Create: `apps/macropad/DESIGN.md` (the `DESIGN.md` from issue #9's body, verbatim)
 - Create: `apps/macropad/README.md`
 - Keep: `apps/macropad/PROBE.md`, `apps/macropad/PLAN.md`
@@ -134,6 +144,7 @@
   - `## Probe`: the run command, what it writes where, "paste `report.txt` into #9; never commit `build/`", and the test command `dash apps/macropad/tools/probe-test.sh`.
 
   Then, in the root `README.md`'s `## Status` table, add the row `| Macropad app | Phase 0: a read-only probe of the unit's USB gadget. No app yet. |` after Spotify's, take "USB macropad" out of the "Planned apps" row, and let the formatter realign the columns. AGENTS.md lets an app's pull request touch only its own folder, but it also names this table as where an app says how far along it is.
+
 - [ ] **Step 3: Check.** Run `pre-commit run --all-files`. Expected: passes (markdown formatting included).
 - [ ] **Step 4: Commit.** `git add apps/macropad/DESIGN.md apps/macropad/README.md apps/macropad/PROBE.md apps/macropad/PLAN.md README.md`, then `git commit -m "macropad: add the design and the phase 0 notes"`.
 
