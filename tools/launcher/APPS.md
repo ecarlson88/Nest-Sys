@@ -203,8 +203,10 @@ nest-ui = { git = "https://github.com/ecarlson88/Nest-Sys", branch = "main" }
 (Not tried.) The program can also be in any other language that builds to a
 static ARMv7 binary and draws to `/dev/fb0` itself.
 
-**In a browser first.** Keep the app's state machine free of the display,
-ring and clock, as `hello` does, and drive it from tests:
+**In a browser first.** Keeping the app's state machine free of the display,
+ring and clock, as `hello` does, lets the simulator drive it, and tests too
+where one is worth having (they are optional; the unit is where an app is
+checked):
 
 ```sh
 cargo test -p nest-ui --example hello
@@ -235,10 +237,9 @@ The program is
 own program, without `examples/`). Use `--profile thermostat` for a smaller
 one.
 
-Tests can run on the unit too, and should before an app is called done: build
-them with `cargo test --no-run`, send one with `ssh ... "cat > FILE"`, and run
-it there. Things have
-passed on a PC and failed there.
+Tests can run on the unit too, when one is in doubt there: build them with
+`cargo test --no-run`, send one with `ssh ... "cat > FILE"`, and run it
+there.
 
 ## Putting it on a unit
 
@@ -399,8 +400,8 @@ launcher.
 - [ ] First touch after the screen is off only wakes it.
 - [ ] Power pulled while it saves: starts again, with the old or new settings.
 - [ ] No secret in the log, in `ps`, or in a file others can read.
-- [ ] Its tests pass on the PC and on the unit; fmt and clippy clean;
-      `pre-commit run` on the files changed.
+- [ ] CI passes: fmt, clippy, and any tests it has; `pre-commit run` on
+      the files changed.
 - [ ] An app for another company's product: that company and its trademark
       are named in "Disclaimers" in the repository's README, in the pull
       request that adds the app.
@@ -422,7 +423,7 @@ apps/<id>/                 one folder per app, named after its id
 - **Work happens on short-lived branches**, one pull request each, rebased
   on `main` and squash-merged (`AGENTS.md`). There are no long-lived app
   branches.
-- **An app joins `main` once it builds and its tests and clippy pass**, not
+- **An app joins `main` once it builds and CI passes**, not
   once it is finished. Its README and the status table in the repository's
   README say how far along it is.
 - **A change to shared code** (`crates/launcher`, `crates/nest-ui`) goes

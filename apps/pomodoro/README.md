@@ -65,5 +65,3 @@ work. Still to check there:
   dark screen only wakes it.
 - Tune by ear and eye: the chime's notes (`NOTES` in `src/chime.rs`) and
   the dim level (`DIM_LEVEL` in `src/main.rs`, now 10 %).
-- Run the tests there too: `cargo test --no-run` for the ARM target, copy
-  the test program over, and run it.

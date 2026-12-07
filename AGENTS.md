@@ -16,7 +16,7 @@ Generated outputs belong in ignored `build/`, `target/`, `dist/`, or `.work/` di
 
 Everything, apps included, is on `main`. Work happens on short-lived branches, `feature/<short-name>` or `bugfix/<short-name>`, one pull request each, rebased on `main` and squash-merged.
 
-- An app joins `main` once it builds and its tests and clippy pass, not once it is finished; its README and the README's status table say how far along it is.
+- An app joins `main` once it builds and CI passes, not once it is finished; its README and the README's status table say how far along it is.
 - A change to shared code (`crates/launcher`, `crates/nest-ui`) comes with the changes it needs in every app, in the same pull request.
 - An app's pull request touches only its own folder, `Cargo.toml` and `Cargo.lock` for its crate, and the root `README.md`: its row in the status table and, for an app that controls another company's product, that company and its trademark in "Disclaimers".
 
@@ -40,9 +40,10 @@ Every language has a formatter and a linter, run by pre-commit (`.pre-commit-con
 
 ## Testing Guidelines
 
-Rust tests use `#[test]`, with integration tests under each crate's `tests/`. Name tests after observable behavior. Keep an app's state machine free of the display, ring and clock, and drive it from tests (`APPS.md`). CI also runs:
+Changes are verified on a unit: try them on the gen 3 and fix what shows up there. New tests are optional; add one where it is cheaper than checking by hand, such as parsing, a protocol, or the launcher's install and boot scripts. The existing tests stay and run in CI, so they must keep passing: update or delete a test a change makes wrong. Rust tests use `#[test]`, with integration tests under each crate's `tests/`, named after observable behavior. CI runs:
 
 ```sh
+cargo test --workspace --locked
 cargo clippy --workspace --locked --all-targets -- -D warnings
 dash crates/launcher/tests/boot/host.sh      # and app.sh, edits.sh
 ```
