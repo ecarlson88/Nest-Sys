@@ -98,6 +98,7 @@ mod tests {
             dir,
             problem: None,
             icon: None,
+            version: None,
         }
     }
 

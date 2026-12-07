@@ -16,6 +16,7 @@ pub mod package;
 pub mod render;
 #[cfg(unix)]
 pub mod run;
+pub mod shelf;
 pub mod state;
 pub mod time;
 pub mod zones;
@@ -88,11 +89,26 @@ impl Launcher {
     }
 
     /// The apps changed: the list is `catalog` now, drawn afresh. A launch
-    /// not yet taken is dropped, for it names a place in the old list.
+    /// not yet taken is dropped, for it names a place in the old list; work
+    /// for Get apps is kept.
     pub fn reload(&mut self, catalog: catalog::Catalog) {
         self.home.reload(catalog);
-        self.action = None;
+        if matches!(self.action, Some(Action::Launch(_))) {
+            self.action = None;
+        }
         self.redraw();
+    }
+
+    /// What the Get apps worker said, drawn at the next step.
+    pub fn report(&mut self, report: getapps::Report) {
+        self.home.shelf.report(report);
+        self.dirty = true;
+    }
+
+    /// The worker's command if a Get apps fetch is due on its schedule.
+    pub fn due_fetch(&mut self) -> Option<getapps::Command> {
+        let t = self.now_ms();
+        self.home.shelf.due(t).then_some(getapps::Command::Refresh).inspect(|_| self.dirty = true)
     }
 
     pub fn take_sounds(&mut self) -> Vec<Sound> {

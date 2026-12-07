@@ -7,9 +7,9 @@
 //!     nest-app install UNIT FILE
 //!     nest-app remove UNIT ID [--keep-data]
 //!     nest-app list UNIT
-//!     nest-app publish FILE --sign KEYFILE
-//!     nest-app unpublish ID --sign KEYFILE
-//!     nest-app catalog
+//!     nest-app publish FILE --sign KEYFILE [--folder DIR]
+//!     nest-app unpublish ID --sign KEYFILE [--folder DIR]
+//!     nest-app catalog [--folder DIR]
 //!
 //! `pack` writes `OUT` (default `./<id>-<version>.nestapp`) and prints its
 //! path, then `signed by <public key>` or `unsigned`. It records the git
@@ -29,7 +29,8 @@
 //! with `gh` (the program named by `NEST_GH`, default `gh`), logged in.
 //! `publish` refuses a package not signed by the key, or not newer than the
 //! version published, and uploads the package, then `catalog.json`, then
-//! `catalog.sig`; the first publish makes the release.
+//! `catalog.sig`; the first publish makes the release. With `--folder` they
+//! work on a folder instead, for the simulator (`launcher-sim --catalog`).
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -68,8 +69,8 @@ fn remove_command(id: &str, keep_data: bool) -> Result<Vec<String>, String> {
 fn usage() -> String {
     "usage:\n  nest-app pack FOLDER --program PATH [--program PATH]... [--sign KEYFILE] [-o OUT] [--dirty]\n  \
      nest-app keygen KEYFILE\n  nest-app install UNIT FILE\n  nest-app remove UNIT ID [--keep-data]\n  \
-     nest-app list UNIT\n  nest-app publish FILE --sign KEYFILE\n  nest-app unpublish ID --sign KEYFILE\n  \
-     nest-app catalog"
+     nest-app list UNIT\n  nest-app publish FILE --sign KEYFILE [--folder DIR]\n  \
+     nest-app unpublish ID --sign KEYFILE [--folder DIR]\n  nest-app catalog [--folder DIR]"
         .to_owned()
 }
 
@@ -215,37 +216,122 @@ fn gh(args: &[&str]) -> Result<String, String> {
     }
 }
 
-/// The release's file names; `None` if there is no release yet.
-fn release_files() -> Result<Option<Vec<String>>, String> {
-    match gh(&["release", "view", RELEASE, "--repo", REPOSITORY, "--json", "assets", "--jq", ".assets[].name"]) {
-        Ok(names) => Ok(Some(names.lines().map(str::to_owned).collect())),
-        Err(e) if e.contains("not found") => Ok(None),
-        Err(e) => Err(e),
+/// Where the catalog and packages are published.
+enum Release {
+    /// The GitHub release `apps`, through gh.
+    GitHub,
+    /// A folder, for the simulator (`launcher-sim --catalog DIR`).
+    Folder(PathBuf),
+}
+
+impl Release {
+    /// Its file names; `None` if it is not there yet.
+    fn files(&self) -> Result<Option<Vec<String>>, String> {
+        match self {
+            Release::GitHub => {
+                match gh(&[
+                    "release",
+                    "view",
+                    RELEASE,
+                    "--repo",
+                    REPOSITORY,
+                    "--json",
+                    "assets",
+                    "--jq",
+                    ".assets[].name",
+                ]) {
+                    Ok(names) => Ok(Some(names.lines().map(str::to_owned).collect())),
+                    Err(e) if e.contains("not found") => Ok(None),
+                    Err(e) => Err(e),
+                }
+            }
+            Release::Folder(dir) => match std::fs::read_dir(dir) {
+                Ok(entries) => {
+                    Ok(Some(entries.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect()))
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(format!("{}: {e}", dir.display())),
+            },
+        }
+    }
+
+    /// Copies the catalog and its signature into `scratch`.
+    fn download_catalog(&self, scratch: &Path) -> Result<(), String> {
+        match self {
+            Release::GitHub => {
+                let dir = scratch.to_string_lossy();
+                let args = [
+                    "release",
+                    "download",
+                    RELEASE,
+                    "--repo",
+                    REPOSITORY,
+                    "--pattern",
+                    CATALOG,
+                    "--pattern",
+                    CATALOG_SIG,
+                    "--dir",
+                    &dir,
+                    "--clobber",
+                ];
+                gh(&args).map(|_| ())
+            }
+            Release::Folder(dir) => [CATALOG, CATALOG_SIG].iter().try_for_each(|name| {
+                std::fs::copy(dir.join(name), scratch.join(name)).map(|_| ()).map_err(|e| format!("{name}: {e}"))
+            }),
+        }
+    }
+
+    fn create(&self) -> Result<(), String> {
+        match self {
+            Release::GitHub => {
+                let notes =
+                    "The apps and launchers units get from Get apps: catalog.json, its signature, and the packages.";
+                let args = [
+                    "release",
+                    "create",
+                    RELEASE,
+                    "--repo",
+                    REPOSITORY,
+                    "--title",
+                    "Apps",
+                    "--latest=false",
+                    "--notes",
+                    notes,
+                ];
+                gh(&args).map(|_| ())
+            }
+            Release::Folder(dir) => std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display())),
+        }
+    }
+
+    /// Adds `file`, or replaces the one of its name.
+    fn upload(&self, file: &Path) -> Result<(), String> {
+        match self {
+            Release::GitHub => {
+                gh(&["release", "upload", RELEASE, "--repo", REPOSITORY, "--clobber", &file.to_string_lossy()])
+                    .map(|_| ())
+            }
+            Release::Folder(dir) => {
+                let name = file.file_name().ok_or_else(|| format!("{}: no file name", file.display()))?;
+                std::fs::copy(file, dir.join(name)).map(|_| ()).map_err(|e| format!("{}: {e}", file.display()))
+            }
+        }
     }
 }
 
 /// The catalog as published, read with its signature by one of `trusted`;
 /// `None` if nothing is published yet. Also whether the release exists.
-fn published_now(scratch: &Path, trusted: &[ed25519_dalek::VerifyingKey]) -> Result<(Option<Published>, bool), String> {
-    let Some(files) = release_files()? else { return Ok((None, false)) };
+fn published_now(
+    release: &Release,
+    scratch: &Path,
+    trusted: &[ed25519_dalek::VerifyingKey],
+) -> Result<(Option<Published>, bool), String> {
+    let Some(files) = release.files()? else { return Ok((None, false)) };
     if !files.iter().any(|name| name == CATALOG) {
         return Ok((None, true));
     }
-    let dir = scratch.to_string_lossy();
-    gh(&[
-        "release",
-        "download",
-        RELEASE,
-        "--repo",
-        REPOSITORY,
-        "--pattern",
-        CATALOG,
-        "--pattern",
-        CATALOG_SIG,
-        "--dir",
-        &dir,
-        "--clobber",
-    ])?;
+    release.download_catalog(scratch)?;
     let bytes = std::fs::read(scratch.join(CATALOG)).map_err(|e| format!("{CATALOG}: {e}"))?;
     let signature = std::fs::read_to_string(scratch.join(CATALOG_SIG)).map_err(|e| format!("{CATALOG_SIG}: {e}"))?;
     let catalog = Published::verify(&bytes, &signature, trusted).map_err(|e| format!("as published: {e}"))?;
@@ -264,62 +350,77 @@ fn whole(catalog: Published) -> Result<Published, String> {
 
 /// Signs `catalog` and uploads `package` (if any), then the catalog, then
 /// its signature: a unit never sees an entry before its package.
-fn upload(scratch: &Path, catalog: &Published, key: &SigningKey, package: Option<&Path>) -> Result<(), String> {
+fn upload(
+    release: &Release,
+    scratch: &Path,
+    catalog: &Published,
+    key: &SigningKey,
+    package: Option<&Path>,
+) -> Result<(), String> {
     let (bytes, signature) = catalog.signed(key);
     let (catalog_file, signature_file) = (scratch.join(CATALOG), scratch.join(CATALOG_SIG));
     std::fs::write(&catalog_file, bytes).map_err(|e| format!("{}: {e}", catalog_file.display()))?;
     std::fs::write(&signature_file, signature).map_err(|e| format!("{}: {e}", signature_file.display()))?;
     for file in package.into_iter().chain([catalog_file.as_path(), signature_file.as_path()]) {
-        gh(&["release", "upload", RELEASE, "--repo", REPOSITORY, "--clobber", &file.to_string_lossy()])?;
+        release.upload(file)?;
     }
     Ok(())
 }
 
-fn publish_command(args: Vec<String>) -> Result<(), String> {
-    let [file, sign, keyfile] = <[String; 3]>::try_from(args).map_err(|_| usage())?;
-    if sign != "--sign" {
-        return Err(usage());
+/// The publishing commands' words: their one argument, the key file
+/// (needed unless `keyless`), and where to publish.
+fn publish_args(args: Vec<String>, keyless: bool) -> Result<(Vec<String>, Option<SigningKey>, Release), String> {
+    let (mut positional, mut sign, mut release) = (Vec::new(), None, Release::GitHub);
+    let mut it = args.into_iter();
+    while let Some(arg) = it.next() {
+        let mut value = || it.next().ok_or(format!("{arg} needs a value"));
+        match arg.as_str() {
+            "--sign" if !keyless => sign = Some(value()?),
+            "--folder" => release = Release::Folder(PathBuf::from(value()?)),
+            s if s.starts_with('-') => return Err(format!("unknown option {s}")),
+            _ => positional.push(arg),
+        }
     }
-    let key = read_key(&keyfile)?;
+    let key = match sign {
+        Some(file) => Some(read_key(&file)?),
+        None if keyless => None,
+        None => return Err(usage()),
+    };
+    Ok((positional, key, release))
+}
+
+fn publish_command(args: Vec<String>) -> Result<(), String> {
+    let (positional, key, release) = publish_args(args, false)?;
+    let ([file], Some(key)) = (<[String; 1]>::try_from(positional).map_err(|_| usage())?, key) else {
+        return Err(usage());
+    };
     let bytes = std::fs::read(&file).map_err(|e| format!("{file}: {e}"))?;
     let entry = Entry::for_published_package(&bytes, &key.verifying_key()).map_err(|e| format!("{file}: {e}"))?;
     let scratch = tempfile::tempdir().map_err(|e| format!("no temporary folder: {e}"))?;
-    let (catalog, exists) = published_now(scratch.path(), &[key.verifying_key()])?;
+    let (catalog, exists) = published_now(&release, scratch.path(), &[key.verifying_key()])?;
     let mut catalog = whole(catalog.unwrap_or_default())?;
     let (id, version) = (entry.id.to_string(), entry.version.to_string());
     let package = scratch.path().join(entry.file_name());
     catalog.put(entry).map_err(|e| e.to_string())?;
     std::fs::write(&package, &bytes).map_err(|e| format!("{}: {e}", package.display()))?;
     if !exists {
-        gh(&[
-            "release",
-            "create",
-            RELEASE,
-            "--repo",
-            REPOSITORY,
-            "--title",
-            "Apps",
-            "--latest=false",
-            "--notes",
-            "The apps and launchers units get from Get apps: catalog.json, its signature, and the packages.",
-        ])?;
+        release.create()?;
     }
-    upload(scratch.path(), &catalog, &key, Some(&package))?;
+    upload(&release, scratch.path(), &catalog, &key, Some(&package))?;
     println!("published {id} {version}, catalog serial {}", catalog.serial);
     Ok(())
 }
 
 fn unpublish_command(args: Vec<String>) -> Result<(), String> {
-    let [id, sign, keyfile] = <[String; 3]>::try_from(args).map_err(|_| usage())?;
-    if sign != "--sign" {
+    let (positional, key, release) = publish_args(args, false)?;
+    let ([id], Some(key)) = (<[String; 1]>::try_from(positional).map_err(|_| usage())?, key) else {
         return Err(usage());
-    }
-    let key = read_key(&keyfile)?;
+    };
     let scratch = tempfile::tempdir().map_err(|e| format!("no temporary folder: {e}"))?;
-    let (catalog, _) = published_now(scratch.path(), &[key.verifying_key()])?;
+    let (catalog, _) = published_now(&release, scratch.path(), &[key.verifying_key()])?;
     let mut catalog = whole(catalog.ok_or("nothing is published")?)?;
     catalog.take(&id).map_err(|e| e.to_string())?;
-    upload(scratch.path(), &catalog, &key, None)?;
+    upload(&release, scratch.path(), &catalog, &key, None)?;
     println!("unpublished {id}, catalog serial {} (its package stays among the release's files)", catalog.serial);
     Ok(())
 }
@@ -336,11 +437,12 @@ fn catalog_lines(catalog: &Published) -> Vec<String> {
 }
 
 fn catalog_command(args: Vec<String>) -> Result<(), String> {
-    if !args.is_empty() {
+    let (positional, _, release) = publish_args(args, true)?;
+    if !positional.is_empty() {
         return Err(usage());
     }
     let scratch = tempfile::tempdir().map_err(|e| format!("no temporary folder: {e}"))?;
-    let (catalog, _) = published_now(scratch.path(), &keys::trusted())?;
+    let (catalog, _) = published_now(&release, scratch.path(), &keys::trusted())?;
     let catalog = catalog.ok_or("nothing is published")?;
     for line in catalog_lines(&catalog) {
         println!("{line}");
@@ -427,6 +529,48 @@ mod tests {
         .unwrap();
         catalog.skipped.push("bad: no id".into());
         assert_eq!(catalog_lines(&catalog), ["serial 7", "hello\tapp\t1.2\t10\tmain abc", "skipped: bad: no id"]);
+    }
+
+    #[test]
+    fn publishing_to_a_folder_adds_replaces_and_takes_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let key = SigningKey::from_bytes(&[11; 32]);
+        let keyfile = root.join("key");
+        std::fs::write(&keyfile, keys::signing_key_text(&[11; 32])).unwrap();
+        let package = |version: &str| {
+            let folder = root.join(format!("app-{version}"));
+            std::fs::create_dir_all(folder.join("bin")).unwrap();
+            let app = format!(r#"{{"id":"hello","version":"{version}","exec":"bin/hello"}}"#);
+            std::fs::write(folder.join("app.json"), app).unwrap();
+            std::fs::write(folder.join("bin/hello"), version).unwrap();
+            let file = root.join(format!("hello-{version}.nestapp"));
+            let input = Input { folder, programs: vec![] };
+            pack_from(&input, None, Some(&key), File::create(&file).unwrap()).unwrap();
+            file.to_string_lossy().into_owned()
+        };
+        let site = root.join("site");
+        let args = |words: &[&str]| -> Vec<String> {
+            let mut all: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
+            all.extend(["--sign".into(), keyfile.to_string_lossy().into_owned()]);
+            all.extend(["--folder".into(), site.to_string_lossy().into_owned()]);
+            all
+        };
+        let read = || {
+            let bytes = std::fs::read(site.join(CATALOG)).unwrap();
+            let signature = std::fs::read_to_string(site.join(CATALOG_SIG)).unwrap();
+            Published::verify(&bytes, &signature, &[key.verifying_key()]).unwrap()
+        };
+
+        publish_command(args(&[&package("1.0")])).unwrap();
+        assert_eq!((read().serial, read().apps[0].version.to_string()), (1, "1.0".into()));
+        assert!(site.join("hello-1.0.nestapp").is_file());
+        assert!(publish_command(args(&[&package("1.0")])).is_err(), "not newer");
+        publish_command(args(&[&package("1.1")])).unwrap();
+        assert_eq!((read().serial, read().apps.len()), (2, 1));
+        unpublish_command(args(&["hello"])).unwrap();
+        assert_eq!((read().serial, read().apps.len()), (3, 0));
+        assert!(publish_command(vec![package("1.2")]).is_err(), "needs a key");
     }
 
     #[test]

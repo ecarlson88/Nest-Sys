@@ -17,6 +17,9 @@
 //! install or remove), checked once a second while the list shows and
 //! once after an app returns.
 //!
+//! Get apps fetches the catalog and installs from it on a thread of its own
+//! (launcher::getapps::Worker), so the ring never waits on the network.
+//!
 //! It runs until SIGTERM or SIGINT, stopping a running app first, then
 //! puts back what the display showed.
 //!
@@ -224,7 +227,9 @@ mod unit {
     use std::time::{Duration, Instant, SystemTime};
 
     use launcher::catalog::Catalog;
+    use launcher::getapps::{self, Https, Paths, Report, Worker};
     use launcher::home::{Action, Home};
+    use launcher::package::keys;
     use launcher::package::store::{self, Layout};
     use launcher::state::State;
     use launcher::time::{self, Found, From};
@@ -383,12 +388,20 @@ mod unit {
         // The unit's own zone, or one picked, needs no lookup.
         let zone_from = launcher.home.state.zone().map(|z| z.from);
         let zones = matches!(zone_from, None | Some(From::Network)).then(look_up_zone);
+        let paths = Paths::of(&layout);
+        launcher.home.shelf.published = getapps::kept(&paths, &keys::trusted());
+        let worker = Worker::spawn(Box::new(Https), paths, layout.clone(), keys::trusted(), SystemTime::now);
         let mut pending = boot.and_then(|id| launcher.home.catalog.index_of(&id)).map(Action::Launch);
         let mut checked = Instant::now();
         let mut refreshed = Instant::now();
         let mut rechecked = Instant::now();
         while !stop.load(Ordering::SeqCst) {
-            if let Some(Action::Launch(i)) = pending.take().or_else(|| launcher.take_action()) {
+            let action = pending.take().or_else(|| launcher.take_action());
+            if let Some(Action::Work(command)) = action {
+                worker.send(command);
+                continue;
+            }
+            if let Some(Action::Launch(i)) = action {
                 let Some(app) = launcher.home.catalog.apps.get(i).cloned() else { continue };
                 launcher.home.starting(i);
                 save(&mut launcher, &a.state);
@@ -433,6 +446,18 @@ mod unit {
             }
             if let Some(found) = zones.as_ref().and_then(|rx| rx.try_recv().ok()) {
                 launcher.home.found(found);
+            }
+            while let Some(report) = worker.try_recv() {
+                match &report {
+                    Report::Done { id, result } => println!("nest-launcher: get apps: {id}: {result:?}"),
+                    Report::Catalog(Ok(catalog)) => println!("nest-launcher: get apps: catalog {}", catalog.serial),
+                    Report::Catalog(Err(e)) => println!("nest-launcher: get apps: no catalog: {e}"),
+                    _ => {}
+                }
+                launcher.report(report);
+            }
+            if let Some(command) = launcher.due_fetch() {
+                worker.send(command);
             }
             save(&mut launcher, &a.state);
             if let Some(b) = &mut backlight {

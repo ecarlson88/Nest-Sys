@@ -5,8 +5,12 @@ Agreed with Erik on 2026-12-03. The "later" part of
 and updates the launcher itself, from a signed catalog on GitHub. What is
 marked _call_ was Claude's proposal, which Erik took as written on 2026-12-06.
 Built so far: the `app.json` fields, the catalog format
-(`crates/launcher/src/package/published.rs`) and `nest-app publish`,
-`unpublish` and `catalog`; not yet the unit's side.
+(`crates/launcher/src/package/published.rs`), `nest-app publish`,
+`unpublish` and `catalog`; the unit fetching, keeping and installing
+(`getapps.rs`, `nest-launcher catalog` and `get`); the Get apps page and
+the update marks (`shelf.rs`), tried in the simulator
+(`launcher-sim --catalog`, fed by `nest-app publish --folder`). Not yet:
+the launcher updating itself, and trying any of it on a unit.
 
 ## Why
 
