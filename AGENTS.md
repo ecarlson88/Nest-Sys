@@ -18,7 +18,7 @@ Everything, apps included, is on `main`. Work happens on short-lived branches, `
 
 - An app joins `main` once it builds and its tests and clippy pass, not once it is finished; its README and the README's status table say how far along it is.
 - A change to shared code (`crates/launcher`, `crates/nest-ui`) comes with the changes it needs in every app, in the same pull request.
-- An app's pull request touches only its own folder, and `Cargo.toml` and `Cargo.lock` for its crate.
+- An app's pull request touches only its own folder, `Cargo.toml` and `Cargo.lock` for its crate, and the root `README.md`: its row in the status table and, for an app that controls another company's product, that company and its trademark in "Disclaimers".
 
 ## Build, Test, and Development Commands
 

@@ -401,6 +401,9 @@ launcher.
 - [ ] No secret in the log, in `ps`, or in a file others can read.
 - [ ] Its tests pass on the PC and on the unit; fmt and clippy clean;
       `pre-commit run` on the files changed.
+- [ ] An app for another company's product: that company and its trademark
+      are named in "Disclaimers" in the repository's README, in the pull
+      request that adds the app.
 
 ## Where apps live
 
@@ -425,8 +428,9 @@ apps/<id>/                 one folder per app, named after its id
 - **A change to shared code** (`crates/launcher`, `crates/nest-ui`) goes
   with the changes it needs in every app, in the same pull request, so CI
   builds and tests them together.
-- **An app's pull request touches its own folder**, and `Cargo.toml` and
-  `Cargo.lock` for its crate. A conflict in `Cargo.lock`: take either side
-  and run `cargo check`.
+- **An app's pull request touches its own folder**, `Cargo.toml` and
+  `Cargo.lock` for its crate, and the repository's README: the app's row in
+  the status table, and its maker in "Disclaimers". A conflict in
+  `Cargo.lock`: take either side and run `cargo check`.
 - **An app not started yet** is an issue titled `app: ...`, with its notes,
   until its first code lands.
