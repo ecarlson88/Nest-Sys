@@ -1,7 +1,7 @@
 # Macropad: design
 
 Drafted with Erik on 2026-12-02, for his review. A launcher app for the gen 3
-([APPS.md](../launcher/APPS.md)) that makes the unit a USB device for the
+([APPS.md](../../tools/launcher/APPS.md)) that makes the unit a USB device for the
 computer it is plugged into: a keyboard of macros, a volume knob and a
 Windows wheel (the Surface Dial's kind of device). Not built yet; nothing
 here has been tried on a unit.
@@ -11,7 +11,7 @@ here has been tried on a unit.
 Erik is on Windows and wants the unit on his desk to do something for the
 computer it is plugged into. Over USB the computer needs nothing installed:
 it sees a keyboard and a wheel as it would any other. The unit is on USB
-power at the desk already ([PLAN.md](../launcher/PLAN.md)), so the cable is
+power at the desk already ([PLAN.md](../../tools/launcher/PLAN.md)), so the cable is
 there.
 
 ## Goals

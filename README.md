@@ -23,6 +23,7 @@ the click to choose one.
 | ------------------------- | -------------------------------------------------------------------------- |
 | Launcher                  | Boots on a gen 3 in place of nlclient. Tried on a spare unit on USB power. |
 | App packages (`nest-app`) | Built and tested on a computer. Not yet tried on a unit.                   |
+| Get apps                  | The page shows on a unit. Installing from it not yet tried.                |
 | Pomodoro app              | Runs on a unit: a 50/5 focus and break cycle and exit work.                |
 | Timer app                 | Built and tested on a computer. Not yet tried on a unit.                   |
 | Q-SYS app                 | Runs on a unit. Tried against Designer's emulation only, no real Core.     |

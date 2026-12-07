@@ -4,7 +4,8 @@ Agreed with Erik on 2026-12-02. How apps get onto a unit that runs the
 launcher: one file per app now, installed from a computer; later, the unit
 fetching apps from a catalog itself. Built on 2026-12-02: the package
 format, `nest-launcher install`, `remove` and `list`, and `nest-app` on the
-computer (see APPS.md). Not yet tried on a unit; the catalog is not built.
+computer (see APPS.md). Not yet tried on a unit. The catalog came later
+([CATALOG.md](CATALOG.md)).
 
 ## Why
 
