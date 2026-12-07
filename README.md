@@ -131,9 +131,11 @@ Nest-Sys problems to unfr0zen.
 
 - Modifying the thermostat voids its warranty.
 - Nest-Sys is not affiliated with, endorsed or sponsored by Google LLC, Nest
-  Labs or the unfr0zen project. Nest and Nest Learning Thermostat are
-  trademarks of Google LLC. Other product names are trademarks of their
-  owners.
+  Labs, the unfr0zen project, or the makers of the products its apps control:
+  Spotify AB (Spotify) and QSC, LLC (Q-SYS). Nest and Nest Learning
+  Thermostat are trademarks of Google LLC; Spotify is a trademark of Spotify
+  AB; Q-SYS is a trademark of QSC, LLC. Other product names are trademarks of
+  their owners.
 
 ## License
 
