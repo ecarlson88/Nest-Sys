@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 use ed25519_dalek::SigningKey;
 use flate2::write::GzEncoder;
 use flate2::Compression;
-use serde_json::{json, Map};
+use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
-use super::{err, keys, AppMeta, Error, Result, APP_JSON, ICON, MANIFEST, SIGNATURE};
+use super::{err, keys, AppMeta, Error, Result, Source, APP_JSON, ICON, MANIFEST, SIGNATURE};
 
 /// What goes into a package.
 pub struct Input {
@@ -32,8 +32,21 @@ const PLAIN: u32 = 0o644;
 /// goes first, then the signature (if there is a key), then the members in
 /// sorted order.
 pub fn pack(input: &Input, key: Option<&SigningKey>, out: impl Write) -> Result<AppMeta> {
-    let app_json = std::fs::read(input.folder.join(APP_JSON))
+    pack_from(input, None, key, out)
+}
+
+/// [`pack`], with `source` recorded in the package's `app.json` (the
+/// folder's own is left as it is).
+pub fn pack_from(input: &Input, source: Option<&Source>, key: Option<&SigningKey>, out: impl Write) -> Result<AppMeta> {
+    let mut app_json = std::fs::read(input.folder.join(APP_JSON))
         .map_err(|e| Error(format!("{}: {e}", input.folder.join(APP_JSON).display())))?;
+    AppMeta::parse(&app_json)?;
+    if let Some(source) = source {
+        let mut value: Value = serde_json::from_slice(&app_json).map_err(|e| Error(format!("{APP_JSON}: {e}")))?;
+        value["source"] = source.to_json();
+        app_json = serde_json::to_vec_pretty(&value).map_err(|e| Error(e.to_string()))?;
+        app_json.push(b'\n');
+    }
     let meta = AppMeta::parse(&app_json)?;
 
     let mut sources: BTreeMap<String, (PathBuf, u32)> = BTreeMap::new();
@@ -69,7 +82,11 @@ pub fn pack(input: &Input, key: Option<&SigningKey>, out: impl Write) -> Result<
     let mut contents = Vec::new();
     let mut files = Map::new();
     for (path, (source, mode)) in &sources {
-        let bytes = std::fs::read(source).map_err(|e| Error(format!("{}: {e}", source.display())))?;
+        let bytes = if path == APP_JSON {
+            app_json.clone()
+        } else {
+            std::fs::read(source).map_err(|e| Error(format!("{}: {e}", source.display())))?
+        };
         files.insert(path.clone(), json!({ "sha256": hex(&Sha256::digest(&bytes)), "mode": mode }));
         contents.push((path.clone(), bytes, *mode));
     }
@@ -199,6 +216,21 @@ mod tests {
         let (manifest, signature) = (&members[0].1, std::str::from_utf8(&members[1].1).unwrap());
         assert_eq!(keys::signer(manifest, signature, &[other, key.verifying_key()]), Ok(1));
         assert!(keys::signer(manifest, signature, &[other]).is_err());
+    }
+
+    #[test]
+    fn a_source_is_recorded_in_the_packaged_app_json_only() {
+        let (_dir, input) = folder(APP);
+        let source = Source { branch: "main".into(), commit: "abc".into() };
+        let mut out = Vec::new();
+        let meta = pack_from(&input, Some(&source), None, &mut out).unwrap();
+        assert_eq!(meta.source.as_ref(), Some(&source));
+        let members = unpack(&out);
+        let (_, app_json) = members.iter().find(|(name, _)| name == "app.json").unwrap();
+        assert_eq!(AppMeta::parse(app_json).unwrap().source, Some(source));
+        let manifest: serde_json::Value = serde_json::from_slice(&members[0].1).unwrap();
+        assert_eq!(manifest["files"]["app.json"]["sha256"].as_str().unwrap(), hex(&Sha256::digest(app_json)));
+        assert_eq!(std::fs::read_to_string(input.folder.join("app.json")).unwrap(), APP);
     }
 
     #[test]

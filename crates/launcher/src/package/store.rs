@@ -36,7 +36,8 @@ use serde_json::Value;
 
 use super::read::{self, sync_folder};
 use super::{
-    err, is_no_space, keys, no_space, Error, Id, Result, Version, APP_JSON, DEVICE, ICON, MANIFEST, SIGNATURE,
+    err, is_no_space, keys, no_space, Error, Id, Kind, Result, Version, APP_JSON, DEVICE, ICON, LAUNCHER_VERSION,
+    MANIFEST, SIGNATURE,
 };
 
 /// Where the apps' folders and their programs' folders are.
@@ -157,6 +158,15 @@ pub fn install(
     if let Some(devices) = meta.devices.as_ref().filter(|devices| !devices.iter().any(|d| d == DEVICE)) {
         let _ = fs::remove_dir_all(&incoming);
         return err(format!("{} is for {}, not this unit ({DEVICE})", meta.id, devices.join(", ")));
+    }
+    if meta.kind == Kind::Launcher {
+        let _ = fs::remove_dir_all(&incoming);
+        return err("this is the launcher's own package, which install-unit.sh puts on");
+    }
+    if !meta.runs_on_this_launcher() {
+        let _ = fs::remove_dir_all(&incoming);
+        let min = meta.min_launcher.as_ref().map(ToString::to_string).unwrap_or_default();
+        return err(format!("{} needs launcher {min} or newer; this is {LAUNCHER_VERSION}", meta.id));
     }
 
     match swap_in(layout, &meta.id, &incoming) {
@@ -797,6 +807,21 @@ mod tests {
         let mut app = hello_json("2.0");
         app["devices"] = json!(["onyx", DEVICE]);
         install(&layout, &package_of(app, b"x", None, None)[..], &[], false).unwrap();
+    }
+
+    #[test]
+    fn a_package_needing_a_newer_launcher_or_the_launchers_own_is_refused() {
+        let (_dir, layout) = temp_layout();
+        install_ok(&layout, &hello("1.0", None));
+        let before = tree(&layout);
+        let mut app = hello_json("2.0");
+        app["min_launcher"] = json!("999");
+        let error = install(&layout, &package_of(app, b"x", None, None)[..], &[], false).unwrap_err();
+        assert!(error.0.contains("needs launcher 999"), "{error}");
+        let launcher = json!({ "id": "launcher", "kind": "launcher", "version": "9", "exec": "bin/hello" });
+        let error = install(&layout, &package_of(launcher, b"x", None, None)[..], &[], false).unwrap_err();
+        assert!(error.0.contains("launcher's own"), "{error}");
+        assert_eq!(tree(&layout), before);
     }
 
     #[test]

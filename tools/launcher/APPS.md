@@ -51,6 +51,13 @@ bin/<program>    the programs, and any data they need beside them
   `/media/scratch/.nest-apps/<id>/`.
 - `devices`: optional; the devices the app is for (the launcher runs on
   `diamond3`).
+- `summary`: optional; one line on what it does, shown in Get apps.
+- `min_launcher`: optional; the oldest launcher version the app runs under.
+  An older launcher refuses to install it.
+- `source`: written by `nest-app pack`, not by you: the git branch and
+  commit it was packed from.
+- `kind`: `app` if left out. `launcher` is the launcher's own package, whose
+  id is `launcher`; no app may have that id.
 - `name` and `args` as below.
 
 ### app.json
@@ -251,7 +258,25 @@ nest-app remove $unit hello                    # --keep-data keeps its settings
 ```
 
 `path/to/hello` holds `app.json`, and `icon.png` if there is one. The file is
-checked here before connecting, and one login installs it.
+checked here before connecting, and one login installs it. `pack` records the
+git branch and commit in the package's `app.json`, and refuses to pack while
+tracked files have changes unless given `--dirty` (the commit is then marked
+`+dirty`).
+
+**Publishing**, for Get apps ([CATALOG.md](CATALOG.md)), needs Erik's key file
+and the GitHub CLI (`gh`, logged in; `NEST_GH` names another program):
+
+```sh
+nest-app publish hello-1.0.0.nestapp --sign KEYFILE   # add, or replace with a newer version
+nest-app unpublish hello --sign KEYFILE               # take it out of the catalog
+nest-app catalog                                      # what is published
+```
+
+Everything is in the GitHub release `apps`: the packages, `catalog.json` and
+its signature `catalog.sig`. `publish` refuses a package not signed by the
+key, or not newer than the one published; it uploads the package first and
+the catalog after. The first publish makes the release. A package taken out
+or replaced stays among the release's files until removed by hand.
 
 **Signing.** A signed package (`pack ... --sign KEYFILE`) installs only where
 its public key is trusted: built into the launcher (`TRUSTED` in
