@@ -133,7 +133,7 @@ Move `canvas`, `input`, `device`, the fonts and the exit arc from
 `crates/surface` into `crates/nest-ui`; `surface` uses it. A pure move:
 the surface's tests and the simulator behave as before.
 
-### 2. Launcher (cloud or PC; simulator first) — done 2026-11-30, not yet run on a unit
+### 2. Launcher (cloud or PC; simulator first) — done 2026-11-30, on a unit since phase 4
 
 `crates/launcher`: app list, manifest reading, Settings, Info, last used
 and the crash rule, tested like `surface` (state machine tests, mock apps
@@ -155,10 +155,10 @@ Try it in a browser: `cargo run -p launcher --bin launcher-sim`, then open
 <http://127.0.0.1:8480>. The examples in `crates/launcher/sim-apps` start a
 stand-in (the app's name, and a long hold to quit back to the list). Tests:
 `cargo test -p launcher -p nest-ui`. The unit's program is
-`nest-launcher` (`src/bin/nest-launcher.rs`), built for Linux but never
-run on a unit yet.
+`nest-launcher` (`src/bin/nest-launcher.rs`), which runs on a unit since
+phase 4.
 
-### 3. The Q-SYS surface as an app — done 2026-11-30, not yet run on a unit
+### 3. The Q-SYS surface as an app — done 2026-11-30, now runs on a unit
 
 `crates/surface/app/app.json`, which `install-unit.sh` puts in
 `/media/data/apps/qsys` (with `config.json` when a Core is given). Under

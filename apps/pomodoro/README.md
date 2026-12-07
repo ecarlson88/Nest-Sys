@@ -56,7 +56,8 @@ renderer works, such as a browser's screenshot of the SVG alone.
 
 ## Still to do on the unit
 
-Built and tested on a computer only. On the gen 3:
+Runs on a gen 3: a full 50-minute focus block and 5-minute break, and exit,
+work. Still to check there:
 
 - APPS.md's "Before calling an app done" list, in particular: a long hold
   exits from every screen, SIGTERM ends it within 3 s, an hour untouched
@@ -64,5 +65,3 @@ Built and tested on a computer only. On the gen 3:
   dark screen only wakes it.
 - Tune by ear and eye: the chime's notes (`NOTES` in `src/chime.rs`) and
   the dim level (`DIM_LEVEL` in `src/main.rs`, now 10 %).
-- Run the tests there too: `cargo test --no-run` for the ARM target, copy
-  the test program over, and run it.

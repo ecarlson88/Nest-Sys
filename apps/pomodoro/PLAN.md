@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust 2021; `nest-ui` (path); `serde_json` 1; `tempfile` 3 (tests). Both are already in `Cargo.lock`.
 
-**Spec:** [`tools/pomodoro/DESIGN.md`](DESIGN.md), and [`tools/launcher/APPS.md`](../launcher/APPS.md) for the rules every app keeps.
+**Spec:** [`apps/pomodoro/DESIGN.md`](DESIGN.md), and [`tools/launcher/APPS.md`](../../tools/launcher/APPS.md) for the rules every app keeps.
 
 ## Global Constraints
 
