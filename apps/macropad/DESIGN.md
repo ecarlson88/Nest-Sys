@@ -1,0 +1,485 @@
+# Macropad: design
+
+Drafted with Erik on 2026-12-02, for his review. A launcher app for the gen 3
+([APPS.md](../launcher/APPS.md)) that makes the unit a USB device for the
+computer it is plugged into: a keyboard of macros, a volume knob and a
+Windows wheel (the Surface Dial's kind of device). Not built yet; nothing
+here has been tried on a unit.
+
+## Why
+
+Erik is on Windows and wants the unit on his desk to do something for the
+computer it is plugged into. Over USB the computer needs nothing installed:
+it sees a keyboard and a wheel as it would any other. The unit is on USB
+power at the desk already ([PLAN.md](../launcher/PLAN.md)), so the cable is
+there.
+
+## Goals
+
+- Three modes, one at a time: **Keys** (pick a macro with the ring, click to
+  send it), **Volume** (the ring is the computer's volume, click mutes) and
+  **Dial** (the ring and click are a Windows wheel).
+- Nothing to install on the computer. Keys and Volume work on Windows,
+  macOS and Linux; Dial is Windows' own.
+- The USB root shell keeps working, and unfr0zen still finds the unit.
+- Macros are edited on the computer, in a file on a small USB drive the unit
+  shows, and take effect when the drive is ejected. SSH is the fallback.
+- Sets of macros (profiles), such as one per application, chosen on the
+  unit.
+
+## Non-goals (for now)
+
+- Editing macros on the unit's screen, or from a page on the computer.
+- **Switching profiles by itself** as the application in front changes. A
+  USB keyboard cannot see which window is in front; that needs a program on
+  the computer, and Erik does not want one installed for now. The profiles
+  are shaped so one could be added later (a profile could name the
+  programs it is for).
+- A Wi-Fi way to reach the computer (for a unit not plugged into it).
+- Reading the computer's volume back to show it: a USB keyboard cannot.
+- Keyboard layouts other than US for typed text.
+
+## Anti-goals
+
+- **A key that stays down on the computer.** Every press is followed by its
+  release; leaving, SIGTERM and a lost cable release everything.
+- **A ring loop that blocks** because the computer is asleep or unplugged:
+  writes to the HID device never wait.
+- **A unit unfr0zen cannot find or set up again**, or one without its USB
+  shell.
+- **Typing into the wrong place by accident:** a turn never sends a key in
+  Keys mode; only a click does.
+- **The unit reading the drive while the computer writes it.** The unit
+  reads the drive's image only once the computer has let go of it.
+
+## Can it be both a macropad and a wheel?
+
+Yes, to the computer. One USB device can carry a keyboard, media keys and a
+wheel at once, and Windows lists each as its own device. What cannot be
+shared is the ring: it either picks macros, turns the volume or turns the
+wheel. So the app has modes, and the computer always sees all three devices,
+whichever mode is on the screen.
+
+## What is known, and what is not
+
+Read in Nest's published kernel source for the gen 3
+(`nest-learning-thermostat/6.1/linux-imx-4.1.15`, `diamond3_defconfig` and
+`diamond3_release_fragment`) and in this repository:
+
+- The USB controller can be a device (`USB_CHIPIDEA_UDC=y`), as it is today
+  for the root shell. `USB_GADGET_VBUS_DRAW=500`.
+- `CONFIGFS_FS=y`. `libcomposite` is a module (`=m`, pulled in by
+  `USB_G_ACM_MS=m`), and in this tree it always has the configfs gadget code
+  (`drivers/usb/gadget/Makefile`: `configfs.o` is in `libcomposite-y`;
+  `configfs.c` registers `usb_gadget` as the module loads).
+- `usb_f_acm` and `u_serial` are modules (selected by `USB_G_ACM_MS`).
+- **`usb_f_hid` is not built** (`USB_CONFIGFS_F_HID` is not set). Its source,
+  `drivers/usb/gadget/function/f_hid.c`, is in the tree and takes its report
+  descriptor through configfs.
+- `/etc/init.d/usb-gadget` loads `g_acm_ms` (ACM and mass storage) when the
+  USB shell is on; unfr0zen's setup refuses that script unless it has
+  exactly one `USB_GADGET_MOD=g_acm_ms` line
+  (`crates/unfr0zen-core/src/common/rootfs.rs`). **So it is not edited.**
+- unfr0zen knows a running gen 3 by `2464:0030`, and its terminal opens the
+  shell by that identity (`APP_ACM`, `crates/unfr0zen-host/src/diamond3/usb.rs`).
+- `usb_f_mass_storage` is a module (selected by `USB_G_ACM_MS`). When the
+  computer ejects a removable drive, the kernel closes its file
+  (`do_start_stop` in `f_mass_storage.c`), so the LUN's `file` reads empty;
+  it refuses if the computer has asked to prevent removal. This kernel has
+  no `forced_eject`, so the unit cannot take the drive back by force.
+- `BLK_DEV_LOOP`, `MSDOS_FS` and `VFAT_FS` are built in (not needed by this
+  design, which reads the image itself).
+- `platform/common/zbwake/build.sh` already builds a module for these
+  kernels from Nest's sources and makes the symbol CRCs the kernel checks.
+
+Not known until checked on the unit:
+
+- Whether the unit's `/lib/modules` has `libcomposite.ko` and `usb_f_acm.ko`,
+  whether configfs is mounted, and the exact `idVendor`, `idProduct` and
+  strings `usb-gadget` gives `g_acm_ms`.
+- Whether a module built from the 6.1 tree loads on 6.3-5, the spare's
+  firmware (6.1 is the newest published source; zbwake's list ends there
+  too). If the CRCs of the symbols it uses differ, it is refused.
+- What happens to the root shell on `ttyGS0` when `g_acm_ms` goes and the
+  new gadget's ACM comes: whether init's respawn finds the port again.
+- Whether anything stock watches the gadget (`shutdown-manager` logs "USB is
+  present" every 15 s) and minds the change.
+- What the stock `g_acm_ms` drive shows today, if anything (its `file`).
+- Whether Windows asks to prevent removal of the drive (then Eject is the
+  only way), and whether it shows the drive again when the unit puts its
+  file back after an eject.
+- That Windows takes a wheel over USB as it does the Surface Dial over
+  Bluetooth. Microsoft documents the HID usages for it, and others have made
+  USB ones, but not on this unit.
+
+Phase 0 below checks these first.
+
+## Approaches considered
+
+### Reaching the computer
+
+- **USB HID gadget (chosen).** Nothing on the computer; works whatever it
+  runs. Needs one module we build, and a unit plugged into that computer.
+- **A program on the computer, over Wi-Fi.** No kernel work, and the unit
+  could be anywhere; but a program to install and keep running on every
+  computer, and a Windows wheel would need it to fake one.
+
+### Setting up the gadget
+
+- **A. The app sets it up on its first start after a boot, and leaves it
+  (chosen).** No change to the launcher or the boot; installs as a package
+  like any app. The computer sees the unit re-plug once, the first time the
+  app starts after a boot (at boot, when it was the last app used). A
+  configfs gadget is not a program, so this does not break "start no other
+  programs that outlive you".
+- **B. The launcher's boot sets it up.** The unit is a keyboard from power
+  up, but every unit with the launcher changes, used or not, and shared code
+  changes on `feature/launcher`.
+- **C. Set up on start, taken down on leaving.** The computer would see a
+  re-plug at every start and exit, and the USB shell would drop each time.
+
+### The HID devices
+
+- **One HID function with report IDs (chosen):** keyboard (1), media keys
+  (2) and wheel (3) as three top-level collections in one descriptor, one
+  `/dev/hidg0`, one interrupt endpoint. Windows makes a device of each
+  collection.
+- Three HID functions: three endpoints and three `/dev/hidgN`; simpler
+  descriptors, more endpoints on the controller. The fallback if Windows
+  does not take the wheel from a shared descriptor.
+
+## Design
+
+### Names
+
+| What              | Name                                                                     |
+| ----------------- | ------------------------------------------------------------------------ |
+| Branch            | `feature/app-macropad`, from `feature/launcher` (APPS.md, "Branches")    |
+| Crate and program | `crates/macropad`, binary `macropad`                                     |
+| Kernel module     | `usb_f_hid.ko`, built by `platform/diamond3/hidg/build.sh`               |
+| App id and name   | `macropad`, "Macropad"                                                   |
+| Notes             | `tools/macropad/` (this file)                                            |
+| Package           | `macropad-<version>.nestapp`, starting at `0.1.0`, with the module in it |
+
+`app.json`:
+
+```json
+{ "id": "macropad", "name": "Macropad", "version": "0.1.0", "exec": "bin/macropad", "devices": ["diamond3"] }
+```
+
+The package carries `bin/macropad` and `bin/usb_f_hid.ko`. `/media/scratch`
+is not noexec, and `insmod` reads the file from there.
+
+### The module
+
+`platform/diamond3/hidg/build.sh`, after zbwake's: clone Nest's
+`linux-imx-4.1.15`, merge `diamond3_defconfig` and the release fragment,
+turn on `USB_CONFIGFS` and `USB_CONFIGFS_F_HID`, `modules_prepare`, and build
+`drivers/usb/gadget/function/f_hid.c` with `u_f`'s header as an out-of-tree
+module. The difference from zbwake: most symbols it uses are exported by
+`libcomposite.ko` (`usb_function_register`, `usb_interface_id`,
+`usb_ep_autoconfig`, `config_ep_by_speed`, `usb_assign_descriptors`,
+`alloc_ep_req`, ...), so their CRCs come from libcomposite's objects, not
+the kernel's. Which symbols, exactly, modpost lists when the module is
+built; the script checks the count, as zbwake's does.
+
+Built by hand into the package at first. Wiring it into CI
+(`utils/ci/configs.py`, a module job) waits until it has loaded on a unit.
+
+### The gadget
+
+Set up through configfs by the app, when `/sys/kernel/config/usb_gadget/nest`
+does not exist yet (the first start after a boot):
+
+1. Mount configfs at `/sys/kernel/config` if it is not; `insmod
+libcomposite` and `usb_f_acm` if they are not loaded (`modprobe` from
+   the unit's modules), then `insmod
+/media/scratch/.nest-apps/macropad/bin/usb_f_hid.ko`.
+2. Take the running gadget's identity (vendor, product, strings, serial)
+   from what `usb-gadget` passes `g_acm_ms`; phase 0 says where it is.
+3. Unbind and unload `g_acm_ms`.
+4. Make `usb_gadget/nest` with the **same `idVendor` and `idProduct`
+   (`2464:0030`)**, strings and serial as before, a higher `bcdDevice` (so
+   Windows reads the new interfaces instead of what it cached), and one
+   configuration with, in this order:
+   - `acm.usb0`: the root shell's port, first, so its interfaces stay 0 and
+     1 as before (Windows' COM port and unfr0zen's terminal).
+   - `hid.usb0`: `protocol` 0, `subclass` 0, `report_length` 9, and the
+     report descriptor below.
+   - `mass_storage.usb0`: one LUN, `removable` 1, `ro` 0, `cdrom` 0, `file`
+     the drive's image (see "The drive"). `usb_f_mass_storage` loaded first
+     if it is not.
+5. Bind it to the UDC.
+
+Each step is checked; on a failure the app puts `g_acm_ms` back (`modprobe
+g_acm_ms` with the arguments `usb-gadget` gives it), shows what failed and
+stays on that message until the long hold.
+
+The gadget stays after the app exits. At the next boot it is gone and stock
+`g_acm_ms` is back until the app starts again. Before rebinding, the app
+logs it once ("USB: macropad gadget set up"), as the computer will see a
+re-plug and the USB shell drop.
+
+### Report descriptor
+
+One descriptor, three collections. The wheel's part is Microsoft's
+documented radial controller (Generic Desktop, System Multi-Axis Controller,
+with a Digitizer Puck holding a button and a relative Dial in tenths of a
+degree); the builder checks each byte against Microsoft's "Radial
+controller" HID documentation, not this sketch.
+
+| ID  | Collection                                          | Report                                                 |
+| --- | --------------------------------------------------- | ------------------------------------------------------ |
+| 1   | Keyboard (Generic Desktop 0x06)                     | modifiers (8 bits), reserved byte, 6 key codes         |
+| 2   | Consumer Control (Consumer 0x01)                    | one 16-bit usage (0 = none)                            |
+| 3   | System Multi-Axis Controller (Generic Desktop 0x0E) | button (1 bit), dial (15 bits, signed, relative, 0.1°) |
+
+`report_length` is the longest report with its ID: 9 bytes.
+
+### The drive
+
+A 2 MB FAT12 disk image, labelled `MACROPAD`, that the computer sees as a
+removable drive. The app makes and reads it itself with a Rust FAT library
+(such as `fatfs`): no `mkfs` or `mount` on the unit, and the code runs in
+host tests.
+
+- **Where:** `/media/scratch/.macropad/drive.img`. `/media/data`, where
+  `NEST_APP_DIR` is, has 20 MB for every app together; scratch has about
+  150 MB, and `cleanup_scratch` skips dot-names. The image is only the way
+  in: what the app uses is its own copy, `macros.json` in `NEST_APP_DIR`.
+  A lost image is made again from that copy.
+- **Made** when missing, before the gadget is bound: `macros.json` (the
+  app's copy, or the example below on a first start), `README.txt` (the
+  file's format, in short) and `LAST-LOAD.txt`.
+- **Read once the computer lets go:** off the ring loop, every second, the
+  app reads the LUN's `file`. Empty means the computer ejected the drive.
+  The app then reads `macros.json` from the image and checks it as under
+  "Macros". If it is usable, it becomes the app's copy (written whole), and
+  the screen says "Macros loaded: 12" (and how many were left off and why).
+  If it is not, the app's copy stays as it was and the screen says what is
+  wrong. Either way the app writes what it found into `LAST-LOAD.txt` in the
+  image, then puts the image back in `file`, so the drive shows on the
+  computer again with the answer on it.
+- **Unplugged without an eject:** when the UDC has not been `configured` for
+  5 s, the app takes the file back itself and reads it the same way. The
+  checks guard against a file the computer did not finish writing.
+- **Reload on the unit:** an item in Keys' menu. It empties `file` itself;
+  if the kernel refuses (the computer prevents removal), the screen says
+  "Eject the MACROPAD drive on the computer first".
+- **Edited over SSH instead:** the app keeps the SHA-256 of the last
+  `macros.json` it took from the drive. At start, if its copy in
+  `NEST_APP_DIR` differs (edited over SSH), it writes that copy into the
+  image before the drive is attached, so the drive shows what is in use.
+- Anything on the computer can write the drive. Nothing in it is run; it is
+  read with the limits under "Macros", and a malformed image is a message,
+  never a crash.
+
+### Writing to the computer
+
+- `/dev/hidg0` opened `O_NONBLOCK`, written from a thread of its own with a
+  queue: the ring loop never waits on USB. A write that cannot go
+  (`EAGAIN`) is retried for 100 ms, then the queue is dropped, the screen
+  says so, and a release of everything is sent once it can go again.
+- A key press is the press report then the release report. A macro of
+  several presses sends each in order with 10 ms between.
+- "Connected" is `/sys/class/udc/*/state` reading `configured`, read every
+  second off the ring loop. Otherwise the screen shows "Not connected to a
+  computer" and nothing is queued: a click then does nothing.
+- On leaving, SIGTERM, and on a lost connection: an all-zero report for each
+  ID (no keys, no media key, button up).
+
+### Modes and screens
+
+The exit rule holds everywhere: from the ordinary hold (0.7 s) on, the
+screen shows `look::exit_arc`; at the long hold (3 s) the app releases
+everything and exits with status 0. "Hold to exit" is written on every
+screen.
+
+**Pick.** A drum of the three modes, "Keys", "Volume" and "Dial", opened on
+the one used last. Turning moves (`input::ListGear`, `Tick`, `End`); a click
+opens that mode. The app always opens here, so a boot into the macropad
+sends nothing until someone clicks.
+
+**Keys.** A drum (`look::drum`) of the current profile's macros, in file
+order, each with its name, and the profile's name small above it. A turn
+moves between them and never sends anything; a click sends the one in the
+middle, and its name flashes. A hold released before 3 s opens Keys' menu.
+With no usable macros the screen says so, and to edit `macros.json` on the
+MACROPAD drive.
+
+**Keys' menu.** A drum: the profiles by name (the current one marked), then
+**Reload from drive** and **Change mode** (back to Pick). Click chooses; a
+hold released before 3 s goes back to Keys. Left untouched for 15 s it
+closes back to Keys. With one profile, the menu has only the last two.
+
+**Volume.** A speaker drawing in the middle. One detent clockwise is one
+Volume Up (Consumer 0xE9), anticlockwise Volume Down (0xEA); a click is Mute
+(0xE2); each shows briefly as an arrow or a crossed speaker. A hold released
+before 3 s goes back to Pick. Windows moves 2 % a step, so a whole turn (60
+detents) is more than the full range.
+
+**Dial.** A dial drawing that turns with the ring. Each detent is sent as
+the wheel turning 6.0° (60 tenths: 60 detents to a turn), as the ring
+actually turns; the Surface Dial has 36 detents of 10°, so Windows may feel
+quicker. The button is passed through as it is: down when pressed, up when
+released, so Windows' own click and press-and-hold (its wheel menu) work.
+**There is no hold-for-Pick here**, as Windows needs the hold; Dial is left
+by the long hold, to the launcher, and the app opens on Pick next time. At
+the long hold the button is released to Windows before the app exits.
+
+Dial is per application by itself: Windows lets programs that support the
+wheel (Office's, Edge, Photoshop and others, by Microsoft's and their own
+documentation) add their own tools to its menu while they are in front.
+Nothing in the app does this; it is Windows'.
+
+### Sleep and the screen
+
+As APPS.md says: off after a while, the first input only wakes it. Off after
+60 s untouched in every mode. A waking turn or press is not sent to the
+computer.
+
+### Macros
+
+`macros.json`, edited on the MACROPAD drive (see "The drive"). Macros are
+in profiles; the first is the one used until another is chosen:
+
+```json
+{
+  "profiles": [
+    {
+      "name": "Default",
+      "macros": [
+        { "name": "Screenshot", "keys": "win+shift+s" },
+        { "name": "Play / pause", "media": "play_pause" },
+        { "name": "Sign-off", "text": "Thanks,\nErik" }
+      ]
+    },
+    {
+      "name": "Teams",
+      "macros": [
+        { "name": "Mute", "keys": "ctrl+shift+m" },
+        { "name": "Camera", "keys": "ctrl+shift+o" },
+        { "name": "Raise hand", "keys": "ctrl+shift+k" }
+      ]
+    }
+  ]
+}
+```
+
+A file with only `"macros": [...]` at the top is one profile, "Default".
+
+- `keys`: modifiers (`ctrl`, `shift`, `alt`, `win`, with `left`/`right`
+  forms) and one key by name (`a`-`z`, `0`-`9`, `f1`-`f24`, `enter`, `esc`,
+  `tab`, `space`, arrows, `home`, `end`, `pageup`, `pagedown`, `delete`,
+  ...), joined by `+`. A list of them (`["ctrl+k", "ctrl+c"]`) sends one
+  after another.
+- `media`: `play_pause`, `next`, `previous`, `stop`, `mute`, `volume_up`,
+  `volume_down`.
+- `text`: typed as a US keyboard would; a character it cannot type makes the
+  macro unusable (the screen says which).
+- Exactly one of the three. At most 16 profiles of at most 64 macros,
+  names at most 24 characters, text at most 512, the file at most 64 KB; a
+  macro that breaks a rule is left off, a profile left with none is left off,
+  and the screen and `LAST-LOAD.txt` count them and say why. Unknown fields
+  are ignored, so a later version can add some (such as the programs a
+  profile is for).
+
+### What it keeps
+
+In `NEST_APP_DIR`, each written whole:
+
+- `macros.json`: the macros in use (above).
+- `settings.json`: the last mode, the last profile's name, and the SHA-256
+  of the last `macros.json` taken from the drive. A missing or unreadable
+  file means Keys, the first profile, and no hash.
+
+A profile chosen last that is no longer in the file means the first.
+
+### Icon
+
+Drawn for this app (no other company's artwork): left to the builder,
+`tools/macropad/icon.svg` and `icon.png` as Pomodoro's.
+
+## Phases
+
+### 0. On the unit, read only (Erik's PC, about 10 minutes)
+
+Over SSH, nothing changed:
+
+```sh
+uname -a; cat /proc/version
+ls -R /lib/modules/$(uname -r) | grep -iE 'composite|usb_f_|g_acm|u_serial|hid'
+lsmod; mount | grep configfs; ls /sys/kernel/config /sys/class/udc
+cat /sys/class/udc/*/state
+cat /etc/init.d/usb-gadget
+ls /sys/module/g_acm_ms/parameters 2>/dev/null && cat /sys/module/g_acm_ms/parameters/file
+zcat /proc/config.gz 2>/dev/null | grep -E 'MODVERSIONS|USB_CONFIGFS|USB_F_HID|LIBCOMPOSITE'
+```
+
+Record what is found in this file, and decide whether the plan holds.
+
+### 1. The module
+
+Build `usb_f_hid.ko`; `insmod` it on the unit by hand and see it accepted
+(`dmesg`).
+
+### 2. The gadget by hand
+
+Over SSH (not the USB shell, which drops), the steps of "The gadget" by
+shell; on the PC, check Device Manager shows the COM port, a keyboard, a
+HID consumer control device and the wheel. `printf` a keyboard report into
+`/dev/hidg0` and see it type. Check unfr0zen still lists the unit, its
+terminal opens the shell, and the USB shell is back on the COM port. With a
+FAT image as the drive: Explorer shows it; edit a file and Eject; the LUN's
+`file` reads empty; put it back and see whether Explorer shows the drive
+again by itself. Then `g_acm_ms` back, as the fallback will.
+
+### 3. The app
+
+Pick, Keys with its profiles and menu, Volume, Dial, and the drive; tests first, in the browser simulator (nest-ui's
+`sim`, with the HID writer as a fake), then on the unit.
+
+## Constraints
+
+- Static `armv7-unknown-linux-musleabihf`, as APPS.md says; no network.
+- Nothing to install on the computer, for any of it.
+- Code shared with other apps changes on `feature/launcher` only. This
+  design needs nothing new from `nest-ui`.
+- On the unit: SIGTERM ends it within 3 s, exit 0 on leaving, and the
+  "Before calling an app done" list in APPS.md.
+- Hardware tries run from Erik's PC: a cloud session cannot reach the unit.
+
+## Calls made in writing this (Erik to check)
+
+- Three modes, and the app always opening on Pick (one click more after a
+  boot, nothing sent by surprise).
+- No hold-for-Pick in Dial; Dial is left by the long hold, back to the
+  launcher.
+- One detent is 6° of wheel (the ring's real angle), not the Surface Dial's
+  10°.
+- The gadget set up by the app on its first start after a boot (approach A),
+  and left up after it exits.
+- The drive: 2 MB FAT12, its image on scratch, the app's own copy of the
+  macros in `NEST_APP_DIR`; read after an eject, or after 5 s unplugged;
+  the answer written back as `LAST-LOAD.txt`.
+- Keys' menu by a short hold: profiles, Reload from drive, Change mode.
+- The last profile remembered; the first profile when it is gone.
+- `2464:0030` kept, with a higher `bcdDevice`, so unfr0zen and its terminal
+  still find the unit.
+- Volume: one step per detent, click mutes.
+- SSH edits copied into the drive at the next start; US layout for text.
+- Off after 60 s untouched; a waking input is not sent.
+
+## Left to the builder
+
+The module layout inside the crate; exact drawings, colours and sizes; the
+descriptor's bytes (checked against Microsoft's documentation and with a
+HID descriptor parser); the key-name table; the tests, which cover the
+state machine with a fake clock and a fake HID writer (every mode, waking,
+exit from every screen, release on leaving and on SIGTERM, a disconnected
+computer, a full queue), the macro file (missing, malformed, every limit,
+profiles and the one-profile form, every key name and every character US
+text can type), the drive (made from scratch, read after an eject and after
+an unplug, a malformed or half-written image, an SSH edit copied in) and the
+descriptor (its length and report IDs); and `tools/macropad/README.md` on building the
+module, packing and installing.
