@@ -2,7 +2,8 @@
 # The launcher for the thermostat: a static ARMv7 binary into
 # build/nest-launcher-armv7, built as nestlocal is (cargo-zigbuild, the
 # thermostat profile; BUILDING.md lists the tools). Without cargo-zigbuild,
-# plain cargo links it with Rust's own lld (as on Windows).
+# plain cargo links it with Rust's own lld, and ring (its TLS) then needs a C
+# compiler for the target in CC_armv7_unknown_linux_musleabihf.
 #
 #     sh crates/launcher/build-unit.sh
 set -eu

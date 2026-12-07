@@ -408,6 +408,7 @@ dependencies = [
  "sha2",
  "tar",
  "tempfile",
+ "ureq",
 ]
 
 [[package]]

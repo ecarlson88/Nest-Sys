@@ -26,9 +26,13 @@
 //!         [--apps DIR] [--programs DIR]
 //!     nest-launcher remove ID [--keep-data] [--apps DIR] [--programs DIR]
 //!     nest-launcher list [--trust PUBKEYFILE] [--apps DIR] [--programs DIR]
+//!     nest-launcher catalog [--trust PUBKEYFILE] [--apps DIR] [--programs DIR]
+//!     nest-launcher get ID [--trust PUBKEYFILE] [--apps DIR] [--programs DIR]
 //!
 //! `--trust` (repeatable) adds the public key in the file to the built-in
-//! trusted keys for that call only.
+//! trusted keys for that call only. `catalog` fetches the published catalog
+//! (the kept one if that fails) and shows what each app's state is here;
+//! `get` installs an app from it, as Get apps does.
 //!
 //! Not yet here (tools/launcher/PLAN.md, phase 4): keeping the unit awake,
 //! and keeping nlclient from starting; both are settled on hardware first.
@@ -38,9 +42,11 @@ use std::process::ExitCode;
 #[cfg(unix)]
 mod shell {
     use std::process::ExitCode;
+    use std::time::SystemTime;
 
-    use launcher::package::keys;
+    use launcher::getapps::{self, Https, Offer, Paths};
     use launcher::package::store::{self, Layout};
+    use launcher::package::{keys, Version};
 
     /// What the subcommands' options say.
     struct Options {
@@ -92,10 +98,11 @@ mod shell {
         let allowed: &[&str] = match command {
             "install" => &["--apps", "--programs", "--trust", "--require-signature"],
             "remove" => &["--apps", "--programs", "--keep-data"],
-            "list" => &["--apps", "--programs", "--trust"],
+            "list" | "catalog" => &["--apps", "--programs", "--trust"],
+            "get" => &["--apps", "--programs", "--trust"],
             _ => return None,
         };
-        let wanted = usize::from(command != "list");
+        let wanted = usize::from(!matches!(command, "list" | "catalog"));
         let o = match options(args, allowed) {
             Ok(o) if o.positional.len() == wanted => o,
             Ok(_) => return Some(usage(&format!("{command}: wrong number of arguments"))),
@@ -108,6 +115,14 @@ mod shell {
                 ExitCode::from(1)
             }
         })
+    }
+
+    /// The installed packages' ids and versions.
+    fn installed_versions(layout: &Layout, trusted: &[ed25519_dalek::VerifyingKey]) -> Vec<(String, Version)> {
+        store::list(layout, trusted)
+            .into_iter()
+            .filter_map(|app| Some((app.id, Version::parse(app.version.as_deref()?).ok()?)))
+            .collect()
     }
 
     fn usage(message: &str) -> ExitCode {
@@ -138,6 +153,46 @@ mod shell {
                 let id = &o.positional[0];
                 store::remove(&o.layout, id, o.keep_data).map_err(|e| e.to_string())?;
                 println!("removed {id}");
+            }
+            "catalog" => {
+                let trusted = trusted(&o.trust)?;
+                let paths = Paths::of(&o.layout);
+                let catalog = match getapps::refresh(&Https, &paths, &trusted, SystemTime::now()) {
+                    Ok(catalog) => catalog,
+                    Err(e) => {
+                        eprintln!("nest-launcher: {}: {e}; showing the one kept", paths.catalog_url());
+                        getapps::kept(&paths, &trusted).ok_or("no catalog kept")?
+                    }
+                };
+                let installed = installed_versions(&o.layout, &trusted);
+                println!("serial {}", catalog.serial);
+                for entry in &catalog.apps {
+                    let have = installed.iter().find(|(id, _)| id == entry.id.as_str()).map(|(_, v)| v);
+                    let offer = match getapps::offer(entry, have) {
+                        Offer::Install => "install".to_owned(),
+                        Offer::Update => "update".to_owned(),
+                        Offer::Current => "installed".to_owned(),
+                        Offer::NeedsLauncher(min) => format!("needs launcher {min}"),
+                        Offer::NotHere => "not for this unit".to_owned(),
+                    };
+                    let have = have.map_or_else(|| "-".to_owned(), ToString::to_string);
+                    println!("{}\t{}\t{have}\t{offer}", entry.id, entry.version);
+                }
+                for why in &catalog.skipped {
+                    println!("skipped: {why}");
+                }
+            }
+            "get" => {
+                let trusted = trusted(&o.trust)?;
+                let paths = Paths::of(&o.layout);
+                let catalog =
+                    getapps::refresh(&Https, &paths, &trusted, SystemTime::now()).map_err(|e| e.to_string())?;
+                let id = &o.positional[0];
+                let entry = catalog.entry(id).ok_or(format!("{id} is not in the catalog"))?;
+                let installed =
+                    getapps::get(&Https, &paths, &o.layout, entry, &trusted, &mut |_| {}).map_err(|e| e.to_string())?;
+                let was = installed.previous.map(|old| format!(" (was {old})")).unwrap_or_default();
+                println!("installed {} {}{was} from {}", installed.id, installed.version, entry.url);
             }
             _ => {
                 let mut apps = store::list(&o.layout, &trusted(&o.trust)?);

@@ -10,6 +10,7 @@
 //! (`src/bin/launcher-sim.rs`).
 
 pub mod catalog;
+pub mod getapps;
 pub mod home;
 pub mod package;
 pub mod render;
