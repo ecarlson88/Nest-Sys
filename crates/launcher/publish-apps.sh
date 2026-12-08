@@ -18,7 +18,7 @@
 # the version's fourth number (after writing the version out to three:
 # 1.2 becomes 1.2.0.417) and published as a beta, unless the catalog's beta
 # is that version already (a re-run); a stable app is then packed without it
-# and published as a stable. Then the packages no entry names are pruned.
+# and published as a stable. Then the betas no entry names are pruned.
 #
 # The builds and checks run the apps' code, which could read the key from
 # this script's environment as it started (/proc/PID/environ keeps it after

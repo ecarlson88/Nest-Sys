@@ -49,9 +49,10 @@
 //! and `check` (or `nocheck` if `app.json` has `"ci": {"start_check":
 //! false}`) tab-separated; with no such app.json, or an `exec` that is not
 //! `bin/<one name>`, it says why on stderr and exits 1. `prune` needs no
-//! key (but `--trust` as for `catalog`): it deletes the release's packages that no catalog entry names,
-//! except the `N` (default 3) newest versions of each app, and prints each
-//! name deleted.
+//! key (but `--trust` as for `catalog`): it deletes the release's beta
+//! packages (four-number versions) that no catalog entry names, except the
+//! `N` (default 3) newest of each app, and prints each name deleted; stable
+//! packages are never deleted.
 
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
@@ -566,8 +567,10 @@ fn package_name(name: &str) -> Option<(String, Version)> {
     Some((id.to_owned(), Version::parse(version).ok()?))
 }
 
-/// Deletes the release's packages that no catalog entry names, except the
-/// `keep` newest of each app; prints and returns the names deleted.
+/// Deletes the release's beta packages (four-number versions) that no
+/// catalog entry names, except the `keep` newest of each app; prints and
+/// returns the names deleted. Stable packages are never deleted: a unit's
+/// kept catalog may still name one the release's catalog has replaced.
 fn prune_command(args: Vec<String>) -> Result<Vec<String>, String> {
     let mut keep = 3usize;
     let mut rest = Vec::new();
@@ -593,6 +596,7 @@ fn prune_command(args: Vec<String>) -> Result<Vec<String>, String> {
         .into_iter()
         .filter(|name| !named.contains(&name.as_str()))
         .filter_map(|name| package_name(&name).map(|(id, version)| (id, version, name)))
+        .filter(|(_, version, _)| version.numbers_written() == 4)
         .collect();
     unnamed.sort_by(|a, b| (&a.0, &b.1).cmp(&(&b.0, &a.1)));
     let mut deleted = Vec::new();
@@ -819,13 +823,16 @@ mod tests {
     }
 
     #[test]
-    fn prune_keeps_named_packages_and_the_three_newest_betas() {
+    fn prune_keeps_named_packages_every_stable_and_the_three_newest_betas() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let key = SigningKey::from_bytes(&[13; 32]);
         let keyfile = root.join("key");
         std::fs::write(&keyfile, keys::signing_key_text(&[13; 32])).unwrap();
         let site = root.join("site");
+        // Replaced by 0.2.0 below, but a unit's kept catalog may name it.
+        let old_stable = signed_package(root, &key, "0.1.0", r#","channel":"stable""#);
+        put(&site, &keyfile, &old_stable, &["--channel", "stable"]).unwrap();
         for build in 1..=6 {
             let package = signed_package(root, &key, &format!("0.2.0.{build}"), "");
             put(&site, &keyfile, &package, &[]).unwrap();
@@ -852,7 +859,14 @@ mod tests {
         left.sort();
         assert_eq!(
             left,
-            ["x-0.2.0.3.nestapp", "x-0.2.0.4.nestapp", "x-0.2.0.5.nestapp", "x-0.2.0.6.nestapp", "x-0.2.0.nestapp"]
+            [
+                "x-0.1.0.nestapp",
+                "x-0.2.0.3.nestapp",
+                "x-0.2.0.4.nestapp",
+                "x-0.2.0.5.nestapp",
+                "x-0.2.0.6.nestapp",
+                "x-0.2.0.nestapp"
+            ]
         );
     }
 

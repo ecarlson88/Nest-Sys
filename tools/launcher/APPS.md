@@ -283,7 +283,7 @@ nest-app publish hello-0.2.0.57.nestapp --sign KEYFILE                   # beta
 nest-app publish hello-0.2.0.nestapp --sign KEYFILE --channel stable
 nest-app unpublish hello --sign KEYFILE [--channel beta|stable]  # both when left out
 nest-app catalog [--trust KEY.pub]                       # what is published
-nest-app prune [--keep 3] [--trust KEY.pub]  # delete packages no entry names, but the newest 3 of each app
+nest-app prune [--keep 3] [--trust KEY.pub]  # delete betas no entry names, but the newest 3 of each app
 nest-app meta path/to/hello  # id, version, channel, program, check (what CI reads)
 ```
 
@@ -291,8 +291,9 @@ Everything is in the GitHub release `apps`: the packages, `catalog.json` and
 its signature `catalog.sig`. `publish` refuses a package not signed by the
 key, or not newer than the one published on that channel; it uploads the
 package first and the catalog after. The first publish makes the release. A
-package taken out or replaced stays among the release's files until `prune`
-or removal by hand.
+package taken out or replaced stays among the release's files: a beta until
+`prune` or removal by hand, a stable until removal by hand (a unit's kept
+catalog may still name it).
 
 **Signing.** A signed package (`pack ... --sign KEYFILE`) installs only where
 its public key is trusted: built into the launcher (`TRUSTED` in

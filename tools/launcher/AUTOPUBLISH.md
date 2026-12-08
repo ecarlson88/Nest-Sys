@@ -147,10 +147,11 @@ A new workflow, `.github/workflows/publish.yml` (_call_: separate from
 - **Order:** packages uploaded first, catalog after, signature last, as
   `publish` does now. A run that fails partway leaves at worst an
   unreferenced package in the release.
-- **Pruning:** after publishing, packages in the release that no entry
-  names and that are older than the 3 most recent betas of their app are
-  deleted (_call_). Stable packages that are still named are never
-  deleted.
+- **Pruning:** after publishing, beta packages (four-number versions) in
+  the release that no entry names and that are older than the 3 most recent
+  of their app are deleted (_call_). Stable packages are never deleted
+  automatically, named or not: a unit's kept catalog may still name the
+  previous stable.
 - **The summary:** each run's summary lists each app as published (with
   version and channel), unchanged, or skipped with the reason.
 
