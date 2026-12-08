@@ -14,9 +14,9 @@
 # app is built for the unit and for here, checked to start and stop
 # (start-check.sh) unless app.json turns that off, packed with NEST_BUILD as
 # the version's fourth number (after writing the version out to three:
-# 1.2 becomes 1.2.0.417) and published as a beta; a stable app is then
-# packed without it and published as a stable. Then the packages no entry
-# names are pruned.
+# 1.2 becomes 1.2.0.417) and published as a beta, unless the catalog's beta
+# is that version already (a re-run); a stable app is then packed without it
+# and published as a stable. Then the packages no entry names are pruned.
 #
 # NEST_SIGNING_KEY is the key file's text, which goes to nest-app on stdin
 # only and is taken out of the environment first; GH_TOKEN, when set, is taken
@@ -188,31 +188,51 @@ END
         continue
     fi
     beta=$(padded "$version").$NEST_BUILD
-    file=$work/$id-$beta.nestapp
-    if ! keyed "$nest_app" pack "$folder/package" --program "$work/$id/$program" --build "$NEST_BUILD" \
-        -o "$file" >/dev/null 2>"$work/error"; then
-        fail "pack: $(reason)"
-        continue
-    fi
-    if ! keyed released publish "$file" --channel beta >/dev/null 2>"$work/error"; then
-        fail "publish $beta: $(reason)"
-        continue
+    # A re-run of a run whose beta was published and whose stable was not
+    # has the same build number: the beta is there, the stable is still due.
+    done_beta=
+    if [ "$(entry "$id" beta 4)" = "$beta" ]; then
+        done_beta=1
+    else
+        file=$work/$id-$beta.nestapp
+        if ! keyed "$nest_app" pack "$folder/package" --program "$work/$id/$program" --build "$NEST_BUILD" \
+            -o "$file" >/dev/null 2>"$work/error"; then
+            fail "pack: $(reason)"
+            continue
+        fi
+        if ! keyed released publish "$file" --channel beta >/dev/null 2>"$work/error"; then
+            fail "publish $beta: $(reason)"
+            continue
+        fi
     fi
     if [ -z "$stable_due" ]; then
-        note "$id: published $beta beta"
+        if [ -n "$done_beta" ]; then
+            note "$id: $beta beta already published"
+        else
+            note "$id: published $beta beta"
+        fi
         continue
+    fi
+    if [ -n "$done_beta" ]; then
+        published="$beta beta already"
+    else
+        published="published $beta beta"
     fi
     file=$work/$id-$version.nestapp
     if ! keyed "$nest_app" pack "$folder/package" --program "$work/$id/$program" -o "$file" \
         >/dev/null 2>"$work/error"; then
-        fail "published $beta beta; pack $version: $(reason)"
+        fail "$published; pack $version: $(reason)"
         continue
     fi
     if ! keyed released publish "$file" --channel stable >/dev/null 2>"$work/error"; then
-        fail "published $beta beta; publish $version stable: $(reason)"
+        fail "$published; publish $version stable: $(reason)"
         continue
     fi
-    note "$id: published $beta beta, $version stable"
+    if [ -n "$done_beta" ]; then
+        note "$id: published $version stable ($published)"
+    else
+        note "$id: published $beta beta, $version stable"
+    fi
 done
 
 if ! trusting prune >/dev/null 2>"$work/error" && [ "$(reason)" != "nothing is published" ]; then

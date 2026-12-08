@@ -43,6 +43,20 @@ fi
 exec "$NEST_TEST_REAL" "$@"
 END
 chmod 755 "$top/bin/failing-nest-app"
+# A nest-app whose publish fails for the stable channel only.
+cat >"$top/bin/stable-failing-nest-app" <<'END'
+#!/bin/sh
+if [ "$1" = publish ]; then
+    for arg; do
+        if [ "$arg" = stable ]; then
+            echo "nest-app: no stable today" >&2
+            exit 1
+        fi
+    done
+fi
+exec "$NEST_TEST_REAL" "$@"
+END
+chmod 755 "$top/bin/stable-failing-nest-app"
 NEST_TEST_REAL=$nest_app
 NEST_TEST_TOKEN_SEEN=$top/token-seen
 export NEST_TEST_REAL NEST_TEST_TOKEN_SEEN
@@ -183,6 +197,21 @@ an_older_commit_is_not_published_over_a_newer_one() {
     is "the catalog is untouched at the older commit" "$(serial)" "$before"
 }
 
+a_rerun_publishes_the_stable_its_first_run_did_not() {
+    sed 's/"0\.2\.0"/"0.2.1"/' "$repo/apps/two/package/app.json" >"$top/app.json"
+    mv "$top/app.json" "$repo/apps/two/package/app.json"
+    commit "two at 0.2.1"
+    NEST_BUILD=9 NEST_APP=$top/bin/stable-failing-nest-app publish
+    is "a run whose stable fails exits 1" "$status" 1
+    is "its beta is published" "$(entry two beta)" 0.2.1.9
+    is "its stable is not" "$(entry two stable)" 0.2.0
+    NEST_BUILD=9 publish
+    is "the re-run, with the same build number, exits 0" "$status" 0
+    ok "the re-run says it published the stable only" said "two: published 0.2.1 stable (0.2.1.9 beta already)"
+    is "the re-run publishes the stable" "$(entry two stable)" 0.2.1
+    is "the beta stays" "$(entry two beta)" 0.2.1.9
+}
+
 the_key_is_never_written_or_printed() {
     ok "an app's check ran" test -s "$top/out/env"
     no "no output or app's environment holds the key" grep -rqF -- "$NEST_SIGNING_KEY" "$top/out"
@@ -199,5 +228,6 @@ a_missing_version_number_counts_as_0
 a_failed_run_is_caught_up_by_the_next
 named_apps_are_published_unchanged_or_not
 an_older_commit_is_not_published_over_a_newer_one
+a_rerun_publishes_the_stable_its_first_run_did_not
 the_key_is_never_written_or_printed
 done_testing
