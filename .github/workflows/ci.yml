@@ -50,7 +50,7 @@ jobs:
           fi
       # The install and package scripts' tests; init.sh runs on a unit.
       - run: |
-          for t in host app edits; do
+          for t in host app edits start; do
             dash crates/launcher/tests/boot/$t.sh
           done
       # The website's scripts: the Spotify sign-in relay.
