@@ -34,7 +34,8 @@
 //!
 //! `--trust` (repeatable) adds the public key in the file to the built-in
 //! trusted keys for that call only. `catalog` fetches the published catalog
-//! (the kept one if that fails) and shows what each app's state is here;
+//! (the kept one if that fails) and prints each entry's id, channel,
+//! version, the version installed here (or `-`) and what that entry offers;
 //! `get` installs an app from it, as Get apps does.
 //!
 //! Not yet here (tools/launcher/PLAN.md, phase 4): keeping the unit awake,
@@ -179,7 +180,7 @@ mod shell {
                         Offer::NotHere => "not for this unit".to_owned(),
                     };
                     let have = have.map_or_else(|| "-".to_owned(), ToString::to_string);
-                    println!("{}\t{}\t{have}\t{offer}", entry.id, entry.version);
+                    println!("{}\t{}\t{}\t{have}\t{offer}", entry.id, entry.channel.as_str(), entry.version);
                 }
                 for why in &catalog.skipped {
                     println!("skipped: {why}");
