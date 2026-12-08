@@ -63,11 +63,21 @@ pub struct State {
     /// The zone found on the unit or by the network, kept for boots without
     /// a network.
     pub tz_found: Option<Found>,
+    /// Get apps offers betas too: of an app's stable and beta, the newer.
+    pub beta: bool,
 }
 
 impl Default for State {
     fn default() -> Self {
-        State { last: None, quick_fails: 0, brightness: 70, screen_off: ScreenOff::After(60), tz: None, tz_found: None }
+        State {
+            last: None,
+            quick_fails: 0,
+            brightness: 70,
+            screen_off: ScreenOff::After(60),
+            tz: None,
+            tz_found: None,
+            beta: false,
+        }
     }
 }
 
@@ -91,6 +101,7 @@ impl State {
         };
         s.tz = v.get("tz").and_then(Value::as_str).filter(|n| zones::rule_of(n).is_some()).map(str::to_owned);
         s.tz_found = v.get("tz_found").and_then(found_of);
+        s.beta = v.get("beta").and_then(Value::as_bool).unwrap_or(false);
         s
     }
 
@@ -110,6 +121,9 @@ impl State {
         let mut v = v;
         if let Some(tz) = &self.tz {
             v["tz"] = json!(tz);
+        }
+        if self.beta {
+            v["beta"] = json!(true);
         }
         if let Some(f) = &self.tz_found {
             v["tz_found"] = json!({ "name": f.name, "rule": f.rule, "from": f.from.key() });
@@ -249,6 +263,19 @@ mod tests {
         std::fs::write(&path, r#"{"tz_found": {"name": "Mars/Base", "rule": "JST-9", "from": "unit"}}"#).unwrap();
         let found = State::load(&path).tz_found.unwrap();
         assert_eq!((found.name, found.rule.as_str(), found.from), (None, "JST-9", From::Unit));
+    }
+
+    #[test]
+    fn beta_is_off_by_default_and_saved_when_on() {
+        let path = file("beta");
+        assert!(!State::load(&path).beta);
+        State::default().save(&path).unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("beta"));
+        let s = State { beta: true, ..State::default() };
+        s.save(&path).unwrap();
+        assert!(State::load(&path).beta);
+        std::fs::write(&path, r#"{"beta": "yes"}"#).unwrap();
+        assert!(!State::load(&path).beta);
     }
 
     #[test]

@@ -200,6 +200,7 @@ fn row_text(home: &Home, row: Row) -> String {
             None => "Zone  Not set".into(),
             Some(z) => format!("Zone  {}", z.name.as_deref().map_or_else(|| utc_offset(&z.rule), crate::zones::label)),
         },
+        Row::Beta => format!("Beta apps  {}", if home.state.beta { "On" } else { "Off" }),
         Row::Back => "Back".into(),
     }
 }
@@ -250,10 +251,18 @@ fn settings(home: &Home, row: usize, editing: bool, canvas: &mut Canvas, m: &mut
     hint(canvas, y, help);
 }
 
+/// The widest a row's state line is drawn: a beta's, with two four-number
+/// versions, still fits where the face is narrowest under the list.
+const ROW_STATE_W: f32 = 360.0;
+
 /// A row of Get apps in a line: what is here and what the catalog has.
 fn row_state(row: &ShelfRow) -> (String, u32) {
     let installed = row.installed.as_deref().unwrap_or("-");
-    let available = row.available.as_deref().unwrap_or("-");
+    let available = match (&row.available, row.beta) {
+        (Some(v), true) => format!("{v} beta"),
+        (Some(v), false) => v.clone(),
+        (None, _) => "-".into(),
+    };
     match &row.can {
         Can::Install => (format!("Not installed, {available} to get"), DIM),
         Can::Update => (format!("{installed}, update to {available}"), ACCENT),
@@ -286,7 +295,7 @@ fn get_apps(home: &Home, row: usize, canvas: &mut Canvas, m: &mut Motion) {
     drum_ends(canvas, &names, pos, TRACK, FG);
     if let Some(r) = rows.get(row) {
         let (text, colour) = row_state(r);
-        canvas.text_centred(C, 384.0, &text, 20.0, Weight::Regular, 320.0, colour);
+        canvas.text_centred(C, 384.0, &text, 20.0, Weight::Regular, ROW_STATE_W, colour);
     }
     let (text, colour) = if row == rows.len() { ("Click to go back".to_owned(), DIM) } else { catalog_state(home) };
     canvas.text_centred(C, 416.0, &text, 19.0, Weight::Regular, 300.0, colour);
@@ -306,7 +315,7 @@ fn get_app(home: &Home, id: &str, confirm: bool, canvas: &mut Canvas) {
     }
     if let Some(r) = row {
         let (text, colour) = row_state(r);
-        canvas.text_centred(C, 222.0, &text, 20.0, Weight::Regular, 330.0, colour);
+        canvas.text_centred(C, 222.0, &text, 20.0, Weight::Regular, ROW_STATE_W, colour);
     }
 
     // The one action, or what is under way.
@@ -424,6 +433,33 @@ mod tests {
     }
 
     #[test]
+    fn beta_row_says_on_or_off_and_beta_rows_say_beta() {
+        let mut h = home();
+        assert_eq!(row_text(&h, Row::Beta), "Beta apps  Off");
+        h.state.beta = true;
+        assert_eq!(row_text(&h, Row::Beta), "Beta apps  On");
+        let row = ShelfRow {
+            id: "hello".into(),
+            name: "Hello".into(),
+            summary: None,
+            installed: None,
+            available: Some("0.2.0.417".into()),
+            can: Can::Install,
+            entry: None,
+            beta: true,
+        };
+        assert_eq!(row_state(&row).0, "Not installed, 0.2.0.417 beta to get");
+        let row = ShelfRow { installed: Some("0.2.0".into()), can: Can::Update, ..row };
+        assert_eq!(row_state(&row).0, "0.2.0, update to 0.2.0.417 beta");
+        let row = ShelfRow { beta: false, available: Some("0.2.1".into()), ..row };
+        assert_eq!(row_state(&row).0, "0.2.0, update to 0.2.1");
+        let row =
+            ShelfRow { installed: Some("0.2.0.417".into()), available: Some("0.2.0.418".into()), beta: true, ..row };
+        let canvas = Canvas::new(FACE);
+        assert!(canvas.fonts.width(&row_state(&row).0, 20.0, Weight::Regular) <= ROW_STATE_W);
+    }
+
+    #[test]
     fn every_zone_row_fits_the_drum() {
         // The drum's middle row is 320 wide and shrinks text to 70% of 40.
         let canvas = Canvas::new(FACE);
@@ -463,9 +499,9 @@ mod tests {
         let mut h = home();
         h.catalog.apps[0].version = Some("1.0".into());
         let json = serde_json::json!({ "format": 2, "serial": 1, "apps": [
-            { "id": "qsys", "channel": "beta", "name": "Q-SYS", "version": "2.0", "size": 10, "summary": "Control a Q-SYS design",
+            { "id": "qsys", "channel": "stable", "name": "Q-SYS", "version": "2.0", "size": 10, "summary": "Control a Q-SYS design",
               "url": "https://x.test/qsys.nestapp", "sha256": "0".repeat(64) },
-            { "id": "timer", "channel": "beta", "name": "Timer", "version": "1.0", "size": 10,
+            { "id": "timer", "channel": "stable", "name": "Timer", "version": "1.0", "size": 10,
               "url": "https://x.test/timer.nestapp", "sha256": "0".repeat(64) } ] });
         h.shelf.published = Some(Published::parse(json.to_string().as_bytes()).unwrap());
         let mut canvas = Canvas::new(FACE);

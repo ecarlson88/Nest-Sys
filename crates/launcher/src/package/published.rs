@@ -277,6 +277,18 @@ impl Published {
         self.apps.iter().find(|entry| entry.id.as_str() == id && entry.channel == channel)
     }
 
+    /// What this unit is offered of `id`: its stable entry, or with `beta`
+    /// the newer of its stable and beta entries. Only entries for this
+    /// device count.
+    pub fn offered(&self, id: &str, beta: bool) -> Option<&Entry> {
+        let here = |channel| self.entry(id, channel).filter(|e| e.for_this_device());
+        let stable = here(Channel::Stable);
+        match (stable, beta.then(|| here(Channel::Beta)).flatten()) {
+            (Some(s), Some(b)) => Some(if b.version > s.version { b } else { s }),
+            (s, b) => s.or(b),
+        }
+    }
+
     /// Adds `entry`, or replaces the one of its id and channel with it, and
     /// raises the serial. Refuses a version not newer than the one there.
     pub fn put(&mut self, entry: Entry) -> Result<()> {
@@ -472,6 +484,27 @@ mod tests {
         p.put(entry("hello", "1.0.0.6", Channel::Beta)).unwrap();
         assert_eq!(p.entry("hello", Channel::Beta).unwrap().version.to_string(), "1.0.0.6");
         assert_eq!(p.serial, 3);
+    }
+
+    #[test]
+    fn offered_is_the_stable_entry_or_with_beta_the_newer() {
+        let mut p = Published::default();
+        p.put(entry("hello", "0.2.0", Channel::Stable)).unwrap();
+        p.put(entry("hello", "0.2.0.417", Channel::Beta)).unwrap();
+        p.put(entry("fresh", "0.1.0.9", Channel::Beta)).unwrap();
+        p.put(entry("old", "1.1", Channel::Stable)).unwrap();
+        p.put(entry("old", "1.0.0.3", Channel::Beta)).unwrap();
+        let mut elsewhere = entry("other", "1.0", Channel::Stable);
+        elsewhere.devices = Some(vec!["onyx".into()]);
+        p.put(elsewhere).unwrap();
+        let offered = |id: &str, beta: bool| p.offered(id, beta).map(|e| (e.version.to_string(), e.channel));
+        assert_eq!(offered("hello", false), Some(("0.2.0".into(), Channel::Stable)));
+        assert_eq!(offered("fresh", false), None);
+        assert_eq!(offered("hello", true), Some(("0.2.0.417".into(), Channel::Beta)));
+        assert_eq!(offered("fresh", true), Some(("0.1.0.9".into(), Channel::Beta)));
+        assert_eq!(offered("old", true), Some(("1.1".into(), Channel::Stable)));
+        assert_eq!(offered("other", true), None, "not for this device");
+        assert_eq!(offered("nothing", true), None);
     }
 
     #[test]
