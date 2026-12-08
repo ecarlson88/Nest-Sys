@@ -4,6 +4,11 @@
 # By hand, with app ids, republishes those apps whether they changed or not.
 # The run number is each beta's build number, so this file's name and
 # `name: publish` stay as they are: a new workflow starts counting again.
+#
+# Two jobs, on two machines: `build` runs the apps' code (their builds and
+# start checks) with no secret and read access only; `publish` holds the
+# signing key and write access, and runs nest-app alone on what `build`
+# made: no build of an app, no check, no program of an app.
 name: publish
 
 on:
@@ -26,15 +31,18 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
+  build:
     if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
+    outputs:
+      commit: ${{ steps.tip.outputs.commit }}
+      publish: ${{ steps.list.outputs.publish }}
     steps:
       # All of history: an app has changed when git finds changes since the
       # commit its published beta was packed from. No git credentials are
-      # kept: nothing here pushes, and the builds run the apps' code.
+      # kept: the builds run the apps' code.
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.workflow_run.head_sha || 'main' }}
@@ -46,12 +54,10 @@ jobs:
         run: |
           if [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ]; then
             echo "current=true" >>"$GITHUB_OUTPUT"
+            echo "commit=$(git rev-parse HEAD)" >>"$GITHUB_OUTPUT"
           else
             echo "superseded by a newer main" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
-      # On a branch, so pack records the branch main.
-      - if: steps.tip.outputs.current == 'true'
-        run: git checkout -B main
       - if: steps.tip.outputs.current == 'true'
         run: rustup toolchain install
       - if: steps.tip.outputs.current == 'true'
@@ -65,16 +71,65 @@ jobs:
         run: cargo install --locked cargo-zigbuild@0.23.4
       - if: steps.tip.outputs.current == 'true'
         run: cargo build --locked -p launcher --bin nest-app
-      # The key goes to this step alone; publish-apps.sh hands it to nest-app
-      # on stdin, and GH_TOKEN to nest-app alone.
-      - name: publish-apps.sh
+      # Builds and checks the changed apps into the folder; the read-only
+      # token reads the published catalog.
+      - name: publish-apps.sh --build-only
         if: steps.tip.outputs.current == 'true'
         env:
-          NEST_SIGNING_KEY: ${{ secrets.NEST_SIGNING_KEY }}
-          NEST_BUILD: ${{ github.run_number }}
           NEST_APP: target/debug/nest-app
           GH_TOKEN: ${{ github.token }}
           APPS: ${{ inputs.apps }}
         run: |
           # shellcheck disable=SC2086 # APPS is split into ids
-          sh crates/launcher/publish-apps.sh $APPS
+          sh crates/launcher/publish-apps.sh --build-only "$RUNNER_TEMP/built" $APPS
+      # The apps that built are published even when another failed; this job
+      # then fails, and the run with it.
+      - id: list
+        if: ${{ !cancelled() && steps.tip.outputs.current == 'true' }}
+        run: |
+          if [ -s "$RUNNER_TEMP/built/list" ]; then
+            echo "publish=true" >>"$GITHUB_OUTPUT"
+          fi
+      - if: ${{ !cancelled() && steps.list.outputs.publish == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: built
+          path: ${{ runner.temp }}/built
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: ${{ !cancelled() && needs.build.outputs.publish == 'true' }}
+    runs-on: ubuntu-latest
+    # The environment holds NEST_SIGNING_KEY, and lets only main use it.
+    environment: publish
+    permissions:
+      contents: write
+    steps:
+      # The commit `build` built, so pack records it and publish-apps.sh
+      # takes its folder. No git credentials are kept: nothing here pushes.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.commit }}
+          persist-credentials: false
+      # On a branch, so pack records the branch main.
+      - run: git checkout -B main
+      - run: rustup toolchain install
+      # nest-app is built here, before the key is given to any step, and
+      # without a cache, so nothing a build of an app left reaches it.
+      - run: cargo build --locked -p launcher --bin nest-app
+      - uses: actions/download-artifact@v4
+        with:
+          name: built
+          path: ${{ runner.temp }}/built
+      # The key and the write token go to this step alone, which runs
+      # nest-app and nothing of the apps': publish-apps.sh hands the key to
+      # nest-app on stdin and GH_TOKEN to nest-app alone.
+      - name: publish-apps.sh --publish-only
+        env:
+          NEST_SIGNING_KEY: ${{ secrets.NEST_SIGNING_KEY }}
+          NEST_BUILD: ${{ github.run_number }}
+          NEST_APP: target/debug/nest-app
+          GH_TOKEN: ${{ github.token }}
+        run: sh crates/launcher/publish-apps.sh --publish-only "$RUNNER_TEMP/built"
