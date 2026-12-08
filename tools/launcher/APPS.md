@@ -273,15 +273,16 @@ with Beta apps on in Settings.
 
 By hand, for when CI is down, needs Erik's key file and the GitHub CLI (`gh`,
 logged in; `NEST_GH` names another program); `--sign -` reads the key from
-stdin instead:
+stdin instead. `catalog` and `prune` read only a catalog signed by a key built
+into the launcher, or by the `--trust` key (a public key file):
 
 ```sh
 nest-app pack path/to/hello --sign KEYFILE --build 57   # hello-0.2.0.57.nestapp
 nest-app publish hello-0.2.0.57.nestapp --sign KEYFILE                   # beta
 nest-app publish hello-0.2.0.nestapp --sign KEYFILE --channel stable
 nest-app unpublish hello --sign KEYFILE [--channel beta|stable]  # both when left out
-nest-app catalog                                         # what is published
-nest-app prune [--keep 3]    # delete packages no entry names, but the newest 3 of each app
+nest-app catalog [--trust KEY.pub]                       # what is published
+nest-app prune [--keep 3] [--trust KEY.pub]  # delete packages no entry names, but the newest 3 of each app
 nest-app meta path/to/hello  # id, version, channel, program, check (what CI reads)
 ```
 

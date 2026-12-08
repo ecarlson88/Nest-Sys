@@ -9,9 +9,9 @@
 //!     nest-app list UNIT
 //!     nest-app publish FILE --sign KEYFILE|- [--channel beta|stable] [--folder DIR]
 //!     nest-app unpublish ID --sign KEYFILE|- [--channel beta|stable] [--folder DIR]
-//!     nest-app catalog [--folder DIR]
+//!     nest-app catalog [--trust PUBKEYFILE] [--folder DIR]
 //!     nest-app meta FOLDER
-//!     nest-app prune [--keep N] [--folder DIR]
+//!     nest-app prune [--keep N] [--trust PUBKEYFILE] [--folder DIR]
 //!
 //! `pack` writes `OUT` (default `./<id>-<version>.nestapp`) and prints its
 //! path, then `signed by <public key>` or `unsigned`. It records the git
@@ -38,7 +38,9 @@
 //! stable version has at most three numbers), and uploads the package, then
 //! `catalog.json`, then `catalog.sig`; the first publish makes the release.
 //! `unpublish` takes out both channels unless given one. `catalog` prints
-//! `id`, kind, channel, version, size and `branch commit`, tab-separated.
+//! `id`, kind, channel, version, size and `branch commit`, tab-separated,
+//! for a catalog signed by a built-in key or by the `--trust` key (a public
+//! key file, as `keygen` writes it).
 //! With `--folder` they work on a folder instead, for the simulator
 //! (`launcher-sim --catalog`).
 //!
@@ -46,7 +48,7 @@
 //! and `check` (or `nocheck` if `app.json` has `"ci": {"start_check":
 //! false}`) tab-separated; with no such app.json, or an `exec` that is not
 //! `bin/<one name>`, it says why on stderr and exits 1. `prune` needs no
-//! key: it deletes the release's packages that no catalog entry names,
+//! key (but `--trust` as for `catalog`): it deletes the release's packages that no catalog entry names,
 //! except the `N` (default 3) newest versions of each app, and prints each
 //! name deleted.
 
@@ -90,7 +92,7 @@ fn usage() -> String {
      nest-app keygen KEYFILE\n  nest-app install UNIT FILE\n  nest-app remove UNIT ID [--keep-data]\n  \
      nest-app list UNIT\n  nest-app publish FILE --sign KEYFILE|- [--channel beta|stable] [--folder DIR]\n  \
      nest-app unpublish ID --sign KEYFILE|- [--channel beta|stable] [--folder DIR]\n  \
-     nest-app catalog [--folder DIR]\n  nest-app meta FOLDER\n  nest-app prune [--keep N] [--folder DIR]"
+     nest-app catalog [--trust PUBKEYFILE] [--folder DIR]\n  nest-app meta FOLDER\n  nest-app prune [--keep N] [--trust PUBKEYFILE] [--folder DIR]"
         .to_owned()
 }
 
@@ -423,16 +425,24 @@ struct Publishing {
     key: Option<SigningKey>,
     release: Release,
     channel: Option<Channel>,
+    /// The built-in trusted keys and those named by `--trust` (keyless only).
+    trusted: Vec<ed25519_dalek::VerifyingKey>,
 }
 
 fn publish_args(args: Vec<String>, keyless: bool, channels: bool) -> Result<Publishing, String> {
     let (mut positional, mut sign, mut release, mut channel) = (Vec::new(), None, Release::GitHub, None);
+    let mut trusted = keys::trusted();
     let mut it = args.into_iter();
     while let Some(arg) = it.next() {
         let mut value = || it.next().ok_or(format!("{arg} needs a value"));
         match arg.as_str() {
             "--sign" if !keyless => sign = Some(value()?),
             "--channel" if channels => channel = Some(Channel::parse(&value()?).map_err(|e| e.to_string())?),
+            "--trust" if keyless => {
+                let file = value()?;
+                let text = std::fs::read_to_string(&file).map_err(|e| format!("{file}: {e}"))?;
+                trusted.push(keys::verifying_key(&text).map_err(|e| format!("{file}: {e}"))?);
+            }
             "--folder" => release = Release::Folder(PathBuf::from(value()?)),
             s if s.starts_with('-') && s != "-" => return Err(format!("unknown option {s}")),
             _ => positional.push(arg),
@@ -443,11 +453,11 @@ fn publish_args(args: Vec<String>, keyless: bool, channels: bool) -> Result<Publ
         None if keyless => None,
         None => return Err(usage()),
     };
-    Ok(Publishing { positional, key, release, channel })
+    Ok(Publishing { positional, key, release, channel, trusted })
 }
 
 fn publish_command(args: Vec<String>) -> Result<(), String> {
-    let Publishing { positional, key, release, channel } = publish_args(args, false, true)?;
+    let Publishing { positional, key, release, channel, .. } = publish_args(args, false, true)?;
     let ([file], Some(key)) = (<[String; 1]>::try_from(positional).map_err(|_| usage())?, key) else {
         return Err(usage());
     };
@@ -471,7 +481,7 @@ fn publish_command(args: Vec<String>) -> Result<(), String> {
 }
 
 fn unpublish_command(args: Vec<String>) -> Result<(), String> {
-    let Publishing { positional, key, release, channel } = publish_args(args, false, true)?;
+    let Publishing { positional, key, release, channel, .. } = publish_args(args, false, true)?;
     let ([id], Some(key)) = (<[String; 1]>::try_from(positional).map_err(|_| usage())?, key) else {
         return Err(usage());
     };
@@ -508,12 +518,12 @@ fn catalog_lines(catalog: &Published) -> Vec<String> {
 }
 
 fn catalog_command(args: Vec<String>) -> Result<(), String> {
-    let Publishing { positional, release, .. } = publish_args(args, true, false)?;
+    let Publishing { positional, release, trusted, .. } = publish_args(args, true, false)?;
     if !positional.is_empty() {
         return Err(usage());
     }
     let scratch = tempfile::tempdir().map_err(|e| format!("no temporary folder: {e}"))?;
-    let (catalog, _) = published_now(&release, scratch.path(), &keys::trusted())?;
+    let (catalog, _) = published_now(&release, scratch.path(), &trusted)?;
     let catalog = catalog.ok_or("nothing is published")?;
     for line in catalog_lines(&catalog) {
         println!("{line}");
@@ -569,19 +579,14 @@ fn prune_command(args: Vec<String>) -> Result<Vec<String>, String> {
             rest.push(arg);
         }
     }
-    let Publishing { positional, release, .. } = publish_args(rest, true, false)?;
+    let Publishing { positional, release, trusted, .. } = publish_args(rest, true, false)?;
     if !positional.is_empty() {
         return Err(usage());
     }
     let scratch = tempfile::tempdir().map_err(|e| format!("no temporary folder: {e}"))?;
-    // Only the names it holds are used, so its signature is not checked.
     let files = release.files()?.ok_or("nothing is published")?;
-    if !files.iter().any(|name| name == CATALOG) {
-        return Err("nothing is published".into());
-    }
-    release.download_catalog(scratch.path())?;
-    let bytes = std::fs::read(scratch.path().join(CATALOG)).map_err(|e| format!("{CATALOG}: {e}"))?;
-    let catalog = whole(Published::parse(&bytes).map_err(|e| format!("as published: {e}"))?)?;
+    let (catalog, _) = published_now(&release, scratch.path(), &trusted)?;
+    let catalog = whole(catalog.ok_or("nothing is published")?)?;
     let named: Vec<&str> = catalog.apps.iter().map(Entry::file_name).collect();
     let mut unnamed: Vec<(String, Version, String)> = files
         .into_iter()
@@ -826,7 +831,15 @@ mod tests {
         }
         let stable = signed_package(root, &key, "0.2.0", r#","channel":"stable""#);
         put(&site, &keyfile, &stable, &["--channel", "stable"]).unwrap();
-        let mut names = prune_command(vec!["--folder".into(), site.to_string_lossy().into_owned()]).unwrap();
+        let pubfile = root.join("key.pub");
+        std::fs::write(&pubfile, keys::public_key_text(&key)).unwrap();
+        let mut names = prune_command(vec![
+            "--trust".into(),
+            pubfile.to_string_lossy().into_owned(),
+            "--folder".into(),
+            site.to_string_lossy().into_owned(),
+        ])
+        .unwrap();
         names.sort();
         assert_eq!(names, ["x-0.2.0.1.nestapp", "x-0.2.0.2.nestapp"]);
         let mut left: Vec<String> = std::fs::read_dir(&site)
@@ -840,6 +853,26 @@ mod tests {
             left,
             ["x-0.2.0.3.nestapp", "x-0.2.0.4.nestapp", "x-0.2.0.5.nestapp", "x-0.2.0.6.nestapp", "x-0.2.0.nestapp"]
         );
+    }
+
+    #[test]
+    fn catalog_and_prune_read_a_catalog_signed_by_the_trusted_key_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let key = SigningKey::from_bytes(&[14; 32]);
+        let keyfile = root.join("key");
+        std::fs::write(&keyfile, keys::signing_key_text(&[14; 32])).unwrap();
+        let pubfile = root.join("key.pub");
+        std::fs::write(&pubfile, keys::public_key_text(&key)).unwrap();
+        let site = root.join("site");
+        let package = signed_package(root, &key, "1.0", "");
+        put(&site, &keyfile, &package, &[]).unwrap();
+        let folder = ["--folder".to_owned(), site.to_string_lossy().into_owned()];
+        let trust = ["--trust".to_owned(), pubfile.to_string_lossy().into_owned()];
+        assert!(catalog_command(folder.to_vec()).is_err());
+        assert!(prune_command(folder.to_vec()).is_err());
+        assert!(catalog_command([&trust[..], &folder[..]].concat()).is_ok());
+        assert_eq!(prune_command([&trust[..], &folder[..]].concat()).unwrap(), Vec::<String>::new());
     }
 
     #[test]
