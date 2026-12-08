@@ -1,6 +1,9 @@
 #!/bin/sh
 # publish-apps.sh's tests, in a git repository of stand-in apps whose
 # programs are shell scripts, publishing to a folder with a key made here.
+# The stand-in programs note their environment variables when they run; that
+# the key is not among them does not keep it from them (/proc/PID/environ),
+# which is why CI publishes with --build-only and --publish-only.
 # They need nest-app built first:
 #
 #     cargo build -p launcher --bin nest-app
@@ -57,6 +60,9 @@ fi
 exec "$NEST_TEST_REAL" "$@"
 END
 chmod 755 "$top/bin/stable-failing-nest-app"
+# A cargo that notes it was run, to show --publish-only builds nothing.
+printf '#!/bin/sh\necho "$*" >>"%s"\nexit 1\n' "$top/out/cargo" >"$top/bin/cargo"
+chmod 755 "$top/bin/cargo"
 NEST_TEST_REAL=$nest_app
 NEST_TEST_TOKEN_SEEN=$top/token-seen
 export NEST_TEST_REAL NEST_TEST_TOKEN_SEEN
@@ -212,10 +218,48 @@ a_rerun_publishes_the_stable_its_first_run_did_not() {
     is "the beta stays" "$(entry two beta)" 0.2.1.9
 }
 
+build_only_publishes_nothing_and_lists_what_it_built() {
+    NEST_BUILD=10 change one
+    before=$(serial)
+    NEST_SIGNING_KEY= publish --build-only "$top/built"
+    is "a build-only run exits 0" "$status" 0
+    ok "it says one was built" said "one: built"
+    ok "it says two is unchanged" said "two: unchanged"
+    is "it lists the changed app alone" "$(cat "$top/built/list")" one
+    ok "it keeps one's program for the unit" test -x "$top/built/one/one"
+    is "it notes the commit" "$(cat "$top/built/commit")" "$(git -C "$repo" rev-parse HEAD)"
+    is "it publishes nothing" "$(serial)" "$before"
+}
+
+build_only_refuses_to_run_with_the_key() {
+    publish --build-only "$top/keyed"
+    is "a build-only run given the key exits 2" "$status" 2
+    no "it builds nothing" test -e "$top/keyed"
+}
+
+publish_only_runs_no_build_and_no_app() {
+    lines=$(wc -l <"$top/out/env")
+    PATH=$top/bin:$PATH NEST_SKIP_BUILD= NEST_BUILD=10 publish --publish-only "$top/built"
+    is "a publish-only run exits 0" "$status" 0
+    is "it publishes the built app's beta" "$(entry one beta)" 0.1.0.10
+    ok "it says so" said "one: published 0.1.0.10 beta"
+    no "it looks at no other app" grep -q '^two:' "$out"
+    is "it runs no app's program" "$(wc -l <"$top/out/env")" "$lines"
+    no "it runs no build" test -e "$top/out/cargo"
+}
+
+publish_only_refuses_another_commits_build() {
+    NEST_BUILD=11 change one
+    before=$(serial)
+    NEST_BUILD=11 publish --publish-only "$top/built"
+    is "a publish-only run of another commit's build exits 2" "$status" 2
+    is "it publishes nothing" "$(serial)" "$before"
+}
+
 the_key_is_never_written_or_printed() {
     ok "an app's check ran" test -s "$top/out/env"
-    no "no output or app's environment holds the key" grep -rqF -- "$NEST_SIGNING_KEY" "$top/out"
-    no "no app's environment holds GH_TOKEN" grep -qF -- "$GH_TOKEN" "$top/out/env"
+    no "no output and no app's environment variables hold the key" grep -rqF -- "$NEST_SIGNING_KEY" "$top/out"
+    no "no app's environment variables hold GH_TOKEN" grep -qF -- "$GH_TOKEN" "$top/out/env"
     no "no file holds the key" grep -rqF --exclude-dir=key -- "$NEST_SIGNING_KEY" "$top"
     is "the temporary folder is left empty" "$(find "$TMPDIR" -mindepth 1 | wc -l | tr -d ' ')" 0
 }
@@ -229,5 +273,9 @@ a_failed_run_is_caught_up_by_the_next
 named_apps_are_published_unchanged_or_not
 an_older_commit_is_not_published_over_a_newer_one
 a_rerun_publishes_the_stable_its_first_run_did_not
+build_only_publishes_nothing_and_lists_what_it_built
+build_only_refuses_to_run_with_the_key
+publish_only_runs_no_build_and_no_app
+publish_only_refuses_another_commits_build
 the_key_is_never_written_or_printed
 done_testing

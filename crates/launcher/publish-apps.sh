@@ -3,6 +3,8 @@
 # after every merge to main. Run from the repository root:
 #
 #     NEST_SIGNING_KEY=... NEST_BUILD=417 sh crates/launcher/publish-apps.sh [ID...]
+#     sh crates/launcher/publish-apps.sh --build-only OUT [ID...]
+#     NEST_SIGNING_KEY=... NEST_BUILD=417 sh crates/launcher/publish-apps.sh --publish-only OUT
 #
 # With IDs, those apps, each published whether it changed or not; without,
 # every apps/*/ folder whose package/app.json `nest-app meta` takes and whose
@@ -18,37 +20,68 @@
 # is that version already (a re-run); a stable app is then packed without it
 # and published as a stable. Then the packages no entry names are pruned.
 #
+# The builds and checks run the apps' code, which could read the key from
+# this script's environment as it started (/proc/PID/environ keeps it after
+# unset). So CI splits the work: --build-only, without the key, builds and
+# checks the changed apps and writes to OUT each one's program for the unit
+# (OUT/ID/PROGRAM), their ids (OUT/list) and the commit (OUT/commit);
+# --publish-only, given OUT on another machine with the key, packs and
+# publishes those programs and prunes, running nest-app and nothing else:
+# no build, no check, no program of an app. It refuses an OUT built from
+# another commit. With neither, the script does both, for use by hand.
+#
 # NEST_SIGNING_KEY is the key file's text, which goes to nest-app on stdin
-# only and is taken out of the environment first; GH_TOKEN, when set, is taken
-# out too and given to nest-app alone. NEST_BUILD is the build number.
-# NEST_APP is the nest-app program (default nest-app). NEST_PUBLISH_FOLDER
-# publishes to a folder instead of the release, NEST_TRUST names a public key
-# file catalog and prune trust besides the built-in ones, and NEST_SKIP_BUILD
-# takes build/PROGRAM-armv7 and target/debug/PROGRAM as built (both for the
-# tests).
+# only; --build-only refuses to run with it set. GH_TOKEN, when set, is given
+# to nest-app alone. NEST_BUILD is the build number. NEST_APP is the nest-app
+# program (default nest-app). NEST_PUBLISH_FOLDER publishes to a folder
+# instead of the release, NEST_TRUST names a public key file catalog and
+# prune trust besides the built-in ones, and NEST_SKIP_BUILD takes
+# build/PROGRAM-armv7 and target/debug/PROGRAM as built (both for the tests).
 #
 # Prints one line per app (also to $GITHUB_STEP_SUMMARY when set) and exits 1
-# if any changed app failed; the others are still published.
+# if any changed app failed; the others are still built or published.
 set -u
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 nest_app=${NEST_APP:-nest-app}
-if [ -z "${NEST_SIGNING_KEY:-}" ]; then
-    echo "publish-apps: NEST_SIGNING_KEY is not set" >&2
-    exit 2
-fi
-# Kept in an unexported variable, out of the environment of the builds and
-# of the programs start-check.sh runs.
-key=$NEST_SIGNING_KEY
-unset NEST_SIGNING_KEY
-# GH_TOKEN likewise, given to nest-app alone (gh reads it).
-token=${GH_TOKEN:-}
-unset GH_TOKEN
-case ${NEST_BUILD:-} in
-    '' | *[!0-9]*)
-        echo "publish-apps: NEST_BUILD is not a number" >&2
-        exit 2
+mode=all
+case ${1:-} in
+    --build-only | --publish-only)
+        if [ $# -lt 2 ] || [ -z "$2" ]; then
+            echo "publish-apps: $1 needs a folder" >&2
+            exit 2
+        fi
+        mode=${1#--}
+        mode=${mode%-only}
+        dir=$2
+        shift 2
         ;;
 esac
+if [ "$mode" = publish ] && [ $# != 0 ]; then
+    echo "publish-apps: --publish-only takes the apps from its folder's list, not as arguments" >&2
+    exit 2
+fi
+if [ "$mode" = build ]; then
+    if [ -n "${NEST_SIGNING_KEY:-}" ]; then
+        echo "publish-apps: --build-only runs the apps' code, so it refuses to run with NEST_SIGNING_KEY set" >&2
+        exit 2
+    fi
+    key=
+else
+    if [ -z "${NEST_SIGNING_KEY:-}" ]; then
+        echo "publish-apps: NEST_SIGNING_KEY is not set" >&2
+        exit 2
+    fi
+    key=$NEST_SIGNING_KEY
+    unset NEST_SIGNING_KEY
+    case ${NEST_BUILD:-} in
+        '' | *[!0-9]*)
+            echo "publish-apps: NEST_BUILD is not a number" >&2
+            exit 2
+            ;;
+    esac
+fi
+token=${GH_TOKEN:-}
+unset GH_TOKEN
 work=$(mktemp -d) || exit 2
 trap 'rm -rf "$work"' EXIT
 tab=$(printf '\t')
@@ -104,6 +137,13 @@ fail() {
     note "$id: failed ($1)"
     failed=1
 }
+skip() { # skip REASON: an app that does not fit; a failure for one --build-only listed
+    if [ "$mode" = publish ]; then
+        fail "$1"
+    else
+        note "$id: skipped ($1)"
+    fi
+}
 
 if ! trusting catalog >"$work/catalog" 2>"$work/error"; then
     if [ "$(reason)" = "nothing is published" ]; then
@@ -114,33 +154,46 @@ if ! trusting catalog >"$work/catalog" 2>"$work/error"; then
     fi
 fi
 named=$#
-if [ $# = 0 ]; then
+if [ "$mode" = publish ]; then
+    if [ "$(cat "$dir/commit" 2>/dev/null)" != "$(git rev-parse HEAD)" ]; then
+        echo "publish-apps: $dir was not built from this commit" >&2
+        exit 2
+    fi
+    if [ ! -f "$dir/list" ]; then
+        echo "publish-apps: $dir has no list" >&2
+        exit 2
+    fi
+    while read -r id; do
+        set -- "$@" "$id"
+    done <"$dir/list"
+elif [ $# = 0 ]; then
     for folder in apps/*/; do
         [ -d "$folder" ] || continue
         folder=${folder%/}
         set -- "$@" "${folder#apps/}"
     done
 fi
+if [ "$mode" = build ]; then
+    mkdir -p "$dir" && git rev-parse HEAD >"$dir/commit" && : >"$dir/list" || exit 2
+fi
 : >"$work/summary"
 for id; do
     folder=apps/$id
+    case $id in
+        '' | -* | *[!a-z0-9-]*)
+            skip "not an app id"
+            continue
+            ;;
+    esac
     if ! line=$("$nest_app" meta "$folder/package" 2>"$work/error"); then
-        note "$id: skipped ($(reason))"
+        skip "$(reason)"
         continue
     fi
     IFS=$tab read -r meta_id version channel program check <<END
 $line
 END
     if [ "$meta_id" != "$id" ]; then
-        note "$id: skipped (app.json's id is $meta_id)"
-        continue
-    fi
-    crate=
-    if [ -f "$folder/Cargo.toml" ]; then
-        crate=$(sed -n 's/^name *= *"\(.*\)".*/\1/p' "$folder/Cargo.toml" | head -n 1)
-    fi
-    if [ -z "$crate" ]; then
-        note "$id: skipped (no crate in $folder)"
+        skip "app.json's id is $meta_id"
         continue
     fi
     stable=$(entry "$id" stable 4)
@@ -148,44 +201,72 @@ END
     if [ "$channel" = stable ] && { [ -z "$stable" ] || older "$stable" "$version"; }; then
         stable_due=1
     fi
-    commit=
-    if [ "$named" = 0 ]; then
-        commit=$(commit_of "$id") || commit=
-    fi
-    # A beta packed from a later commit than this one: publishing would put
-    # older code out as the newest version.
-    if [ -n "$commit" ] && [ "$commit" != "$(git rev-parse HEAD)" ] &&
-        git merge-base --is-ancestor HEAD "$commit" 2>/dev/null; then
-        note "$id: unchanged"
-        continue
-    fi
-    if [ -n "$commit" ] && [ -z "$stable_due" ] && git diff --quiet "$commit" HEAD -- "$folder" \
-        crates/nest-ui crates/launcher/src/package Cargo.lock 2>/dev/null; then
-        note "$id: unchanged"
-        continue
-    fi
+    if [ "$mode" = publish ]; then
+        # Built and checked by --build-only; packed as bin/PROGRAM, the name
+        # app.json's exec gives.
+        built=$dir/$id/$program
+        if [ ! -f "$built" ]; then
+            fail "no $built"
+            continue
+        fi
+    else
+        crate=
+        if [ -f "$folder/Cargo.toml" ]; then
+            crate=$(sed -n 's/^name *= *"\(.*\)".*/\1/p' "$folder/Cargo.toml" | head -n 1)
+        fi
+        if [ -z "$crate" ]; then
+            skip "no crate in $folder"
+            continue
+        fi
+        commit=
+        if [ "$named" = 0 ]; then
+            commit=$(commit_of "$id") || commit=
+        fi
+        # A beta packed from a later commit than this one: publishing would put
+        # older code out as the newest version.
+        if [ -n "$commit" ] && [ "$commit" != "$(git rev-parse HEAD)" ] &&
+            git merge-base --is-ancestor HEAD "$commit" 2>/dev/null; then
+            note "$id: unchanged"
+            continue
+        fi
+        if [ -n "$commit" ] && [ -z "$stable_due" ] && git diff --quiet "$commit" HEAD -- "$folder" \
+            crates/nest-ui crates/launcher/src/package Cargo.lock 2>/dev/null; then
+            note "$id: unchanged"
+            continue
+        fi
 
-    unit=build/$program-armv7
-    host=${CARGO_TARGET_DIR:-target}/debug/$program
-    if [ -z "${NEST_SKIP_BUILD:-}" ]; then
-        if ! sh "$here/build-unit.sh" "$crate" "$program" >/dev/null; then
-            fail "the build for the unit failed"
+        unit=build/$program-armv7
+        host=${CARGO_TARGET_DIR:-target}/debug/$program
+        if [ -z "${NEST_SKIP_BUILD:-}" ]; then
+            if ! sh "$here/build-unit.sh" "$crate" "$program" >/dev/null; then
+                fail "the build for the unit failed"
+                continue
+            fi
+            if [ "$check" = check ] && ! cargo build --locked -p "$crate" --bin "$program"; then
+                fail "the build for here failed"
+                continue
+            fi
+        fi
+        if [ "$check" = check ] && ! sh "$here/start-check.sh" "$host" 2>"$work/error"; then
+            fail "$(reason)"
             continue
         fi
-        if [ "$check" = check ] && ! cargo build --locked -p "$crate" --bin "$program"; then
-            fail "the build for here failed"
+        # Packed as bin/PROGRAM, the name app.json's exec gives.
+        if [ "$mode" = build ]; then
+            built=$dir/$id/$program
+        else
+            built=$work/$id/$program
+        fi
+        mkdir -p "${built%/*}"
+        if ! cp "$unit" "$built" 2>"$work/error"; then
+            fail "$(reason)"
             continue
         fi
-    fi
-    if [ "$check" = check ] && ! sh "$here/start-check.sh" "$host" 2>"$work/error"; then
-        fail "$(reason)"
-        continue
-    fi
-    # Packed as bin/PROGRAM, the name app.json's exec gives.
-    mkdir -p "$work/$id"
-    if ! cp "$unit" "$work/$id/$program" 2>"$work/error"; then
-        fail "$(reason)"
-        continue
+        if [ "$mode" = build ]; then
+            echo "$id" >>"$dir/list"
+            note "$id: built"
+            continue
+        fi
     fi
     beta=$(padded "$version").$NEST_BUILD
     # A re-run of a run whose beta was published and whose stable was not
@@ -195,7 +276,7 @@ END
         done_beta=1
     else
         file=$work/$id-$beta.nestapp
-        if ! keyed "$nest_app" pack "$folder/package" --program "$work/$id/$program" --build "$NEST_BUILD" \
+        if ! keyed "$nest_app" pack "$folder/package" --program "$built" --build "$NEST_BUILD" \
             -o "$file" >/dev/null 2>"$work/error"; then
             fail "pack: $(reason)"
             continue
@@ -219,7 +300,7 @@ END
         published="published $beta beta"
     fi
     file=$work/$id-$version.nestapp
-    if ! keyed "$nest_app" pack "$folder/package" --program "$work/$id/$program" -o "$file" \
+    if ! keyed "$nest_app" pack "$folder/package" --program "$built" -o "$file" \
         >/dev/null 2>"$work/error"; then
         fail "$published; pack $version: $(reason)"
         continue
@@ -235,7 +316,8 @@ END
     fi
 done
 
-if ! trusting prune >/dev/null 2>"$work/error" && [ "$(reason)" != "nothing is published" ]; then
+if [ "$mode" != build ] && ! trusting prune >/dev/null 2>"$work/error" &&
+    [ "$(reason)" != "nothing is published" ]; then
     note "prune: failed ($(reason))"
     failed=1
 fi
