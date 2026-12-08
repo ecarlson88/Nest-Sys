@@ -10,18 +10,21 @@
 # no beta of it, or git finds changes to apps/ID, crates/nest-ui,
 # crates/launcher/src/package or Cargo.lock since the commit its beta was
 # packed from, or (for a stable app) the catalog's stable is older than
-# app.json's version. A changed app is built for the unit and for here, checked
-# to start and stop (start-check.sh) unless app.json turns that off, packed
-# with NEST_BUILD as the version's fourth number and published as a beta; a
-# stable app is then packed without it and published as a stable. Then the
-# packages no entry names are pruned.
+# app.json's version; never when that commit comes after this one. A changed
+# app is built for the unit and for here, checked to start and stop
+# (start-check.sh) unless app.json turns that off, packed with NEST_BUILD as
+# the version's fourth number and published as a beta; a stable app is then
+# packed without it and published as a stable. Then the packages no entry
+# names are pruned.
 #
 # NEST_SIGNING_KEY is the key file's text, which goes to nest-app on stdin
-# only and is taken out of the environment first. NEST_BUILD is the build number. NEST_APP is the nest-app program
-# (default nest-app). NEST_PUBLISH_FOLDER publishes to a folder instead of the
-# release, NEST_TRUST names a public key file catalog and prune trust besides
-# the built-in ones, and NEST_SKIP_BUILD takes build/PROGRAM-armv7 and
-# target/debug/PROGRAM as built (both for the tests).
+# only and is taken out of the environment first; GH_TOKEN, when set, is taken
+# out too and given to nest-app alone. NEST_BUILD is the build number.
+# NEST_APP is the nest-app program (default nest-app). NEST_PUBLISH_FOLDER
+# publishes to a folder instead of the release, NEST_TRUST names a public key
+# file catalog and prune trust besides the built-in ones, and NEST_SKIP_BUILD
+# takes build/PROGRAM-armv7 and target/debug/PROGRAM as built (both for the
+# tests).
 #
 # Prints one line per app (also to $GITHUB_STEP_SUMMARY when set) and exits 1
 # if any changed app failed; the others are still published.
@@ -36,6 +39,9 @@ fi
 # of the programs start-check.sh runs.
 key=$NEST_SIGNING_KEY
 unset NEST_SIGNING_KEY
+# GH_TOKEN likewise, given to nest-app alone (gh reads it).
+token=${GH_TOKEN:-}
+unset GH_TOKEN
 case ${NEST_BUILD:-} in
     '' | *[!0-9]*)
         echo "publish-apps: NEST_BUILD is not a number" >&2
@@ -50,7 +56,11 @@ released() { # released COMMAND ARG...: nest-app on the release, or the folder
     if [ -n "${NEST_PUBLISH_FOLDER:-}" ]; then
         set -- "$@" --folder "$NEST_PUBLISH_FOLDER"
     fi
-    "$nest_app" "$@"
+    if [ -n "$token" ]; then
+        GH_TOKEN=$token "$nest_app" "$@"
+    else
+        "$nest_app" "$@"
+    fi
 }
 trusting() { # trusting COMMAND ARG...: released, also trusting NEST_TRUST
     if [ -n "${NEST_TRUST:-}" ]; then
@@ -73,6 +83,14 @@ older() { # older A B: version A comes before version B
         for (i = 1; i <= n && i <= m; i++) if (x[i] + 0 != y[i] + 0) exit !(x[i] + 0 < y[i] + 0)
         exit !(n < m)
     }'
+}
+commit_of() { # commit_of ID: the full commit the catalog's beta of ID was packed from
+    set -- "$(entry "$1" beta 6)"
+    set -- "${1##* }"
+    case $1 in
+        '' | *[!0-9a-f]*) return 1 ;;
+    esac
+    git rev-parse --verify --quiet --end-of-options "$1^{commit}"
 }
 note() {
     echo "$1" >>"$work/summary"
@@ -126,14 +144,21 @@ END
     if [ "$channel" = stable ] && { [ -z "$stable" ] || older "$stable" "$version"; }; then
         stable_due=1
     fi
-    if [ "$named" = 0 ] && [ -z "$stable_due" ] && [ -n "$(entry "$id" beta 4)" ]; then
-        commit=$(entry "$id" beta 6)
-        commit=${commit##* }
-        if [ -n "$commit" ] && git diff --quiet "$commit" HEAD -- "$folder" crates/nest-ui \
-            crates/launcher/src/package Cargo.lock 2>/dev/null; then
-            note "$id: unchanged"
-            continue
-        fi
+    commit=
+    if [ "$named" = 0 ]; then
+        commit=$(commit_of "$id") || commit=
+    fi
+    # A beta packed from a later commit than this one: publishing would put
+    # older code out as the newest version.
+    if [ -n "$commit" ] && [ "$commit" != "$(git rev-parse HEAD)" ] &&
+        git merge-base --is-ancestor HEAD "$commit" 2>/dev/null; then
+        note "$id: unchanged"
+        continue
+    fi
+    if [ -n "$commit" ] && [ -z "$stable_due" ] && git diff --quiet "$commit" HEAD -- "$folder" \
+        crates/nest-ui crates/launcher/src/package Cargo.lock 2>/dev/null; then
+        note "$id: unchanged"
+        continue
     fi
 
     unit=build/$program-armv7

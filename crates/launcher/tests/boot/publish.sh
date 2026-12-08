@@ -29,11 +29,14 @@ NEST_START_WAIT=1
 NEST_STOP_WAIT=1
 TMPDIR=$top/tmp
 mkdir "$TMPDIR"
-export NEST_SIGNING_KEY NEST_TRUST NEST_PUBLISH_FOLDER NEST_APP NEST_SKIP_BUILD NEST_START_WAIT NEST_STOP_WAIT TMPDIR
-# A nest-app whose publish copies the package into the folder and then fails.
+GH_TOKEN=gh-token-for-the-test
+export NEST_SIGNING_KEY NEST_TRUST NEST_PUBLISH_FOLDER NEST_APP NEST_SKIP_BUILD NEST_START_WAIT NEST_STOP_WAIT TMPDIR GH_TOKEN
+# A nest-app whose publish notes the GH_TOKEN it was given, copies the package
+# into the folder and then fails.
 cat >"$top/bin/failing-nest-app" <<'END'
 #!/bin/sh
 if [ "$1" = publish ]; then
+    echo "${GH_TOKEN:-}" >>"$NEST_TEST_TOKEN_SEEN"
     cp "$2" "$NEST_PUBLISH_FOLDER/"
     exit 1
 fi
@@ -41,7 +44,8 @@ exec "$NEST_TEST_REAL" "$@"
 END
 chmod 755 "$top/bin/failing-nest-app"
 NEST_TEST_REAL=$nest_app
-export NEST_TEST_REAL
+NEST_TEST_TOKEN_SEEN=$top/token-seen
+export NEST_TEST_REAL NEST_TEST_TOKEN_SEEN
 
 app() { # app ID APP_JSON: a crate under apps/ID with package/app.json
     mkdir -p "$repo/apps/$1/src" "$repo/apps/$1/package"
@@ -136,6 +140,7 @@ a_failed_run_is_caught_up_by_the_next() {
     is "a failed publish exits 1" "$status" 1
     ok "the summary says one failed" grep -q '^one: failed (' "$out"
     is "one's beta stays" "$(entry one beta)" 0.1.0.3
+    ok "nest-app's publish was given GH_TOKEN" grep -qxF "$GH_TOKEN" "$NEST_TEST_TOKEN_SEEN"
     NEST_BUILD=5 publish
     is "the next run exits 0" "$status" 0
     is "the next run publishes one" "$(entry one beta)" 0.1.0.5
@@ -148,9 +153,24 @@ named_apps_are_published_unchanged_or_not() {
     no "two is not looked at" grep -q '^two:' "$out"
 }
 
+an_older_commit_is_not_published_over_a_newer_one() {
+    NEST_BUILD=7 change one
+    NEST_BUILD=7 publish
+    is "one is published at the newer commit" "$(entry one beta)" 0.1.0.7
+    before=$(serial)
+    git -C "$repo" checkout -q HEAD~1
+    NEST_BUILD=8 publish
+    git -C "$repo" checkout -q main
+    is "a run at an older commit exits 0" "$status" 0
+    ok "one is unchanged at the older commit" said "one: unchanged"
+    is "one's newer beta stays" "$(entry one beta)" 0.1.0.7
+    is "the catalog is untouched at the older commit" "$(serial)" "$before"
+}
+
 the_key_is_never_written_or_printed() {
     ok "an app's check ran" test -s "$top/out/env"
     no "no output or app's environment holds the key" grep -rqF -- "$NEST_SIGNING_KEY" "$top/out"
+    no "no app's environment holds GH_TOKEN" grep -qF -- "$GH_TOKEN" "$top/out/env"
     no "no file holds the key" grep -rqF --exclude-dir=key -- "$NEST_SIGNING_KEY" "$top"
     is "the temporary folder is left empty" "$(find "$TMPDIR" -mindepth 1 | wc -l | tr -d ' ')" 0
 }
@@ -161,5 +181,6 @@ an_unchanged_app_is_not_published_again
 a_change_publishes_a_new_beta
 a_failed_run_is_caught_up_by_the_next
 named_apps_are_published_unchanged_or_not
+an_older_commit_is_not_published_over_a_newer_one
 the_key_is_never_written_or_printed
 done_testing
