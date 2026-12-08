@@ -33,24 +33,42 @@ jobs:
       contents: write
     steps:
       # All of history: an app has changed when git finds changes since the
-      # commit its published beta was packed from.
+      # commit its published beta was packed from. No git credentials are
+      # kept: nothing here pushes, and the builds run the apps' code.
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.workflow_run.head_sha || 'main' }}
           fetch-depth: 0
+          persist-credentials: false
+      # Only the tip of main is published: a re-run of an older commit's ci
+      # would otherwise publish its older code as the newest beta.
+      - id: tip
+        run: |
+          if [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ]; then
+            echo "current=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "superseded by a newer main" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
       # On a branch, so pack records the branch main.
-      - run: git checkout -B main
-      - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - if: steps.tip.outputs.current == 'true'
+        run: git checkout -B main
+      - if: steps.tip.outputs.current == 'true'
+        run: rustup toolchain install
+      - if: steps.tip.outputs.current == 'true'
+        uses: Swatinem/rust-cache@v2
       # ring (the launcher's TLS) compiles C for the unit, which zig does.
-      - uses: mlugg/setup-zig@v2
+      - if: steps.tip.outputs.current == 'true'
+        uses: mlugg/setup-zig@v2
         with:
           version: 0.16.0
-      - run: cargo install --locked cargo-zigbuild@0.23.4
-      - run: cargo build --locked -p launcher --bin nest-app
+      - if: steps.tip.outputs.current == 'true'
+        run: cargo install --locked cargo-zigbuild@0.23.4
+      - if: steps.tip.outputs.current == 'true'
+        run: cargo build --locked -p launcher --bin nest-app
       # The key goes to this step alone; publish-apps.sh hands it to nest-app
-      # on stdin.
+      # on stdin, and GH_TOKEN to nest-app alone.
       - name: publish-apps.sh
+        if: steps.tip.outputs.current == 'true'
         env:
           NEST_SIGNING_KEY: ${{ secrets.NEST_SIGNING_KEY }}
           NEST_BUILD: ${{ github.run_number }}
