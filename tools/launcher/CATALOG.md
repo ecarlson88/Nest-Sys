@@ -94,12 +94,16 @@ published one), raises `serial`, signs, and uploads the package, then the
 catalog, then its signature, with `gh release upload --clobber` to the
 release `apps` of `ecarlson88/Nest-Sys` (_call_: `gh` must be installed and
 logged in; the tag is made on the first publish and never moves). Old
-packages stay among the release's files until removed by hand.
+packages stay among the release's files until removed by hand, or for a
+beta, by `nest-app prune`.
 
 `pack` records where it was built: `"source": {"branch": ..., "commit":
 ...}` in `app.json`, from git, and refuses to pack from a working tree with
 uncommitted changes unless given `--dirty` (_call_). The launcher is packed
 the same way, from `build/nest-launcher-armv7`, with `"kind": "launcher"`.
+`nest-app publish` without `--channel` publishes to the beta channel, a
+launcher included: units with Beta apps off see a launcher, or any app
+published by hand, only when it is published with `--channel stable`.
 
 ### The catalog
 

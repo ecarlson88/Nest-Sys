@@ -71,9 +71,10 @@ what a one-line change in `app.json` says as well.
 ### `app.json`
 
 - `channel`: `"beta"` (the default when missing) or `"stable"`.
-- `version` keeps 1 to 3 numbers in the repository; the fourth is CI's.
-  `pack` refuses 4 numbers unless CI gives the fourth (_call_: a
-  `--build N` option on `pack`).
+- `version` keeps 1 to 3 numbers in the repository; the fourth is CI's,
+  given with `pack --build N` (_call_), which refuses a version that
+  already has 4. `pack` without `--build` takes the version as written;
+  `publish --channel stable` refuses one of 4 numbers.
 - An app is published only when its `package/app.json` has an `id` and a
   `version`, and its `exec` is `bin/<program>` (_call_). The program is the
   binary of that name in the crate at `apps/<id>/`, built for the unit with
@@ -132,15 +133,34 @@ A new workflow, `.github/workflows/publish.yml` (_call_: separate from
   failed is caught up by the next). A change to `crates/nest-ui`,
   `crates/launcher/src/package` or `Cargo.lock` rebuilds every app
   (_call_).
-- **Steps for each app:** build for the unit (the `unit` job's toolchain:
-  zig and cargo-zigbuild), the start-and-stop check, pack with `--sign`
-  and `--build ${{ github.run_number }}`, publish as beta; if `app.json`
-  says stable and its version is newer than the stable entry, pack it again
-  without the fourth number and publish as stable.
-- **The key:** a repository secret, `NEST_SIGNING_KEY`, the key file's
-  text, written to a temporary file for the run and removed after. Only
-  this workflow, on `main`, reads it. The job has `contents: write`; the
-  `ci` workflow keeps `contents: read`.
+- **Two jobs, on two machines,** so no code of an app runs where the key
+  is (`crates/launcher/publish-apps.sh`, `--build-only` and
+  `--publish-only`). The apps' builds and checks could read anything in
+  their process tree's environment, `unset` or not
+  (`/proc/<pid>/environ`), so the key is never in it.
+  - `build` has no secret and `contents: read` (its token reads the
+    published catalog). It picks the changed apps, builds each for the unit
+    (the `unit` job's toolchain: zig and cargo-zigbuild), runs the
+    start-and-stop check, and uploads the unit programs, their ids and the
+    commit as an artifact. With nothing built, `publish` does not run.
+  - `publish` checks out the same commit, builds `nest-app` (this
+    repository's own code, no cache) before any step has the key, and
+    downloads the artifact. Its last step alone has the key and the write
+    token, and runs `nest-app` alone: `meta`, `catalog`, `pack` with
+    `--sign -` and `--build ${{ github.run_number }}`, `publish` as beta;
+    if `app.json` says stable and its version is newer than the stable
+    entry, `pack` again without the fourth number and `publish` as stable;
+    then `prune`. No build, no check, no program of an app runs there.
+  - A re-run keeps the run number: an app whose beta of this run is
+    already published goes straight to its stable.
+  - An app whose build or check fails fails `build`, and the run with it;
+    the others are still published.
+- **The key:** `NEST_SIGNING_KEY`, the key file's text, a secret of the
+  GitHub environment `publish`, whose deployment branches are `main` only;
+  only the `publish` job is in that environment. `publish-apps.sh` hands it
+  to `nest-app` on stdin (`--sign -`); it is never written to a file. The
+  `publish` job alone has `contents: write`; `build` and the `ci` workflow
+  keep `contents: read`.
 - **One at a time:**
   `concurrency: { group: publish, cancel-in-progress: false }`, so runs
   queue instead of racing on `serial`.
