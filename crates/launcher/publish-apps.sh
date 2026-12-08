@@ -81,11 +81,11 @@ entry() { # entry ID CHANNEL FIELD: a field of the catalog's entry
 padded() { # padded VERSION: written out to three numbers, as pack does before the build number
     awk -v v="$1" 'BEGIN { n = split(v, x, "."); printf "%d.%d.%d\n", x[1], (n > 1 ? x[2] : 0), (n > 2 ? x[3] : 0) }'
 }
-older() { # older A B: version A comes before version B
+older() { # older A B: version A comes before version B, a missing number counting as 0
     awk -v a="$1" -v b="$2" 'BEGIN {
-        n = split(a, x, "."); m = split(b, y, ".")
-        for (i = 1; i <= n && i <= m; i++) if (x[i] + 0 != y[i] + 0) exit !(x[i] + 0 < y[i] + 0)
-        exit !(n < m)
+        split(a, x, "."); split(b, y, ".")
+        for (i = 1; i <= 4; i++) if (x[i] + 0 != y[i] + 0) exit !(x[i] + 0 < y[i] + 0)
+        exit 1
     }'
 }
 commit_of() { # commit_of ID: the full commit the catalog's beta of ID was packed from

@@ -140,6 +140,16 @@ a_change_publishes_a_new_beta() {
     is "two's beta stays" "$(entry two beta)" 0.2.0.1
 }
 
+a_missing_version_number_counts_as_0() {
+    sed 's/"0\.3"/"0.3.0"/' "$repo/apps/three/package/app.json" >"$top/app.json"
+    mv "$top/app.json" "$repo/apps/three/package/app.json"
+    commit "three at 0.3.0"
+    NEST_BUILD=3 publish
+    is "a run with the stable's version written longer exits 0" "$status" 0
+    ok "three's stable 0.3 is not older than 0.3.0" said "three: published 0.3.0.3 beta"
+    is "three's stable stays" "$(entry three stable)" 0.3
+}
+
 a_failed_run_is_caught_up_by_the_next() {
     NEST_BUILD=4 change one
     NEST_BUILD=4 NEST_APP=$top/bin/failing-nest-app publish
@@ -185,6 +195,7 @@ first_run_publishes_every_app_that_fits
 an_app_that_does_not_fit_is_skipped
 an_unchanged_app_is_not_published_again
 a_change_publishes_a_new_beta
+a_missing_version_number_counts_as_0
 a_failed_run_is_caught_up_by_the_next
 named_apps_are_published_unchanged_or_not
 an_older_commit_is_not_published_over_a_newer_one
