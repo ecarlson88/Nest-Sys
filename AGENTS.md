@@ -30,7 +30,7 @@ cargo run -p launcher --bin launcher-sim     # then http://127.0.0.1:8480
 cargo run -p nest-ui --example hello
 sh crates/launcher/build-unit.sh             # build/nest-launcher-armv7
 cargo run -p launcher --bin nest-app -- --help
-sh crates/launcher/publish-apps.sh [ID...]   # CI's publish step; needs NEST_SIGNING_KEY
+sh crates/launcher/publish-apps.sh [ID...]   # publish by hand; CI runs --build-only, then --publish-only
 ```
 
 Programs for the unit are static `armv7-unknown-linux-musleabihf` binaries, built with the `thermostat` profile; `build-unit.sh` uses cargo-zigbuild when there is one, and otherwise Rust's own lld with a C compiler for the target (the launcher's TLS compiles C).
