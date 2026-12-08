@@ -264,20 +264,33 @@ git branch and commit in the package's `app.json`, and refuses to pack while
 tracked files have changes unless given `--dirty` (the commit is then marked
 `+dirty`).
 
-**Publishing**, for Get apps ([CATALOG.md](CATALOG.md)), needs Erik's key file
-and the GitHub CLI (`gh`, logged in; `NEST_GH` names another program):
+**Publishing**, for Get apps ([CATALOG.md](CATALOG.md)): CI publishes an app
+on merge to `main`, as a beta with the run number as its fourth version number
+(`0.2.0` becomes `0.2.0.57`); see [AUTOPUBLISH.md](AUTOPUBLISH.md). To promote
+an app to the stable channel, set `"channel": "stable"` in its `app.json` with
+a newer version of at most three numbers, and merge. Units show betas only
+with Beta apps on in Settings.
+
+By hand, for when CI is down, needs Erik's key file and the GitHub CLI (`gh`,
+logged in; `NEST_GH` names another program); `--sign -` reads the key from
+stdin instead:
 
 ```sh
-nest-app publish hello-1.0.0.nestapp --sign KEYFILE   # add, or replace with a newer version
-nest-app unpublish hello --sign KEYFILE               # take it out of the catalog
-nest-app catalog                                      # what is published
+nest-app pack path/to/hello --sign KEYFILE --build 57   # hello-0.2.0.57.nestapp
+nest-app publish hello-0.2.0.57.nestapp --sign KEYFILE                   # beta
+nest-app publish hello-0.2.0.nestapp --sign KEYFILE --channel stable
+nest-app unpublish hello --sign KEYFILE [--channel beta|stable]  # both when left out
+nest-app catalog                                         # what is published
+nest-app prune [--keep 3]    # delete packages no entry names, but the newest 3 of each app
+nest-app meta path/to/hello  # id, version, channel, program, check (what CI reads)
 ```
 
 Everything is in the GitHub release `apps`: the packages, `catalog.json` and
 its signature `catalog.sig`. `publish` refuses a package not signed by the
-key, or not newer than the one published; it uploads the package first and
-the catalog after. The first publish makes the release. A package taken out
-or replaced stays among the release's files until removed by hand.
+key, or not newer than the one published on that channel; it uploads the
+package first and the catalog after. The first publish makes the release. A
+package taken out or replaced stays among the release's files until `prune`
+or removal by hand.
 
 **Signing.** A signed package (`pack ... --sign KEYFILE`) installs only where
 its public key is trusted: built into the launcher (`TRUSTED` in

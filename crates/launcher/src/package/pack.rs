@@ -32,18 +32,30 @@ const PLAIN: u32 = 0o644;
 /// goes first, then the signature (if there is a key), then the members in
 /// sorted order.
 pub fn pack(input: &Input, key: Option<&SigningKey>, out: impl Write) -> Result<AppMeta> {
-    pack_from(input, None, key, out)
+    pack_from(input, None, None, key, out)
 }
 
-/// [`pack`], with `source` recorded in the package's `app.json` (the
-/// folder's own is left as it is).
-pub fn pack_from(input: &Input, source: Option<&Source>, key: Option<&SigningKey>, out: impl Write) -> Result<AppMeta> {
+/// [`pack`], with `source` recorded and the version given `build` as its
+/// fourth number in the package's `app.json` (the folder's own is left as
+/// it is).
+pub fn pack_from(
+    input: &Input,
+    source: Option<&Source>,
+    build: Option<u32>,
+    key: Option<&SigningKey>,
+    out: impl Write,
+) -> Result<AppMeta> {
     let mut app_json = std::fs::read(input.folder.join(APP_JSON))
         .map_err(|e| Error(format!("{}: {e}", input.folder.join(APP_JSON).display())))?;
-    AppMeta::parse(&app_json)?;
-    if let Some(source) = source {
+    let folder_meta = AppMeta::parse(&app_json)?;
+    if source.is_some() || build.is_some() {
         let mut value: Value = serde_json::from_slice(&app_json).map_err(|e| Error(format!("{APP_JSON}: {e}")))?;
-        value["source"] = source.to_json();
+        if let Some(source) = source {
+            value["source"] = source.to_json();
+        }
+        if let Some(build) = build {
+            value["version"] = Value::String(folder_meta.version.with_build(build)?.to_string());
+        }
         app_json = serde_json::to_vec_pretty(&value).map_err(|e| Error(e.to_string()))?;
         app_json.push(b'\n');
     }
@@ -223,7 +235,7 @@ mod tests {
         let (_dir, input) = folder(APP);
         let source = Source { branch: "main".into(), commit: "abc".into() };
         let mut out = Vec::new();
-        let meta = pack_from(&input, Some(&source), None, &mut out).unwrap();
+        let meta = pack_from(&input, Some(&source), None, None, &mut out).unwrap();
         assert_eq!(meta.source.as_ref(), Some(&source));
         let members = unpack(&out);
         let (_, app_json) = members.iter().find(|(name, _)| name == "app.json").unwrap();
