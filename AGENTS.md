@@ -30,6 +30,7 @@ cargo run -p launcher --bin launcher-sim     # then http://127.0.0.1:8480
 cargo run -p nest-ui --example hello
 sh crates/launcher/build-unit.sh             # build/nest-launcher-armv7
 cargo run -p launcher --bin nest-app -- --help
+sh crates/launcher/publish-apps.sh [ID...]   # CI's publish step; needs NEST_SIGNING_KEY
 ```
 
 Programs for the unit are static `armv7-unknown-linux-musleabihf` binaries, built with the `thermostat` profile; `build-unit.sh` uses cargo-zigbuild when there is one, and otherwise Rust's own lld with a C compiler for the target (the launcher's TLS compiles C).
@@ -85,4 +86,4 @@ Body is optional — omit it for self-explanatory changes. When present, wrap at
 
 ## Security & Device Configuration
 
-Do not commit firmware dumps, credentials, pairing keys, signing keys, addresses or private device logs. Do not commit other companies' logos; they go on the unit only, except Spotify's icon in `apps/spotify/package/` (a personal, non-commercial project). Preserve saved network credentials during device testing. `APPS.md`, "Working on one unit with others", covers sharing a unit: never restart the launcher or reboot while someone's app is open, and never start nlclient or edit Nest's own scripts.
+Do not commit firmware dumps, credentials, pairing keys, signing keys, addresses or private device logs. Do not commit other companies' logos; they go on the unit only, except Spotify's icon in `apps/spotify/package/` and its published packages (a personal, non-commercial project). Preserve saved network credentials during device testing. `APPS.md`, "Working on one unit with others", covers sharing a unit: never restart the launcher or reboot while someone's app is open, and never start nlclient or edit Nest's own scripts.

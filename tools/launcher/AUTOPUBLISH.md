@@ -17,9 +17,10 @@ answer both.
 
 - **Every merge to `main` that changes an app publishes a beta of it**,
   built, packed, signed and uploaded by CI, with no step by Erik.
-- **Stable is Erik's decision**, made in the repository: `"channel":
-  "stable"` in the app's `package/app.json`. Merging that (with a version
-  newer than the stable one published) publishes the stable version.
+- **Stable is Erik's decision**, made in the repository:
+  `"channel": "stable"` in the app's `package/app.json`. Merging that (with
+  a version newer than the stable one published) publishes the stable
+  version.
 - **A Beta apps switch in the launcher's Settings**, off by default. Off:
   Get apps lists stable versions only. On: it also lists betas, and offers
   whichever version is newer.
@@ -139,8 +140,9 @@ A new workflow, `.github/workflows/publish.yml` (_call_: separate from
   text, written to a temporary file for the run and removed after. Only
   this workflow, on `main`, reads it. The job has `contents: write`; the
   `ci` workflow keeps `contents: read`.
-- **One at a time:** `concurrency: { group: publish, cancel-in-progress:
-  false }`, so runs queue instead of racing on `serial`.
+- **One at a time:**
+  `concurrency: { group: publish, cancel-in-progress: false }`, so runs
+  queue instead of racing on `serial`.
 - **Order:** packages uploaded first, catalog after, signature last, as
   `publish` does now. A run that fails partway leaves at worst an
   unreferenced package in the release.

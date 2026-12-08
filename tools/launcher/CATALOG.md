@@ -9,8 +9,11 @@ Built so far: the `app.json` fields, the catalog format
 `unpublish` and `catalog`; the unit fetching, keeping and installing
 (`getapps.rs`, `nest-launcher catalog` and `get`); the Get apps page and
 the update marks (`shelf.rs`), tried in the simulator
-(`launcher-sim --catalog`, fed by `nest-app publish --folder`). Not yet:
-the launcher updating itself, and trying any of it on a unit.
+(`launcher-sim --catalog`, fed by `nest-app publish --folder`); and
+publishing from `main` ([AUTOPUBLISH.md](AUTOPUBLISH.md)): stable and beta
+channels with the Beta apps setting, and the `publish` workflow, which
+publishes every changed app after `ci` passes. Not yet: the launcher
+updating itself, and trying any of it on a unit.
 
 ## Why
 

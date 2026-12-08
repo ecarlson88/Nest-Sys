@@ -36,10 +36,12 @@
 ### Task 1: channels and build numbers in `app.json`
 
 **Files:**
+
 - Modify: `crates/launcher/src/package/mod.rs` (`Version`, beside `Kind`, `AppMeta`)
 - Test: the module's `mod tests`
 
 **Interfaces:**
+
 - Produces:
   - `pub enum Channel { Beta, Stable }` (`Clone, Copy, Debug, PartialEq, Eq`), `Channel::as_str(self) -> &'static str` (`"beta"`, `"stable"`), `Channel::parse(text: &str) -> Result<Channel>`.
   - `AppMeta.channel: Channel`, `Beta` when `app.json` has no `channel`; any other text is an error naming `channel`.
@@ -91,11 +93,13 @@ git commit -m "launcher: read an app's channel and add build numbers to versions
 ### Task 2: catalog format 2, one entry per channel
 
 **Files:**
+
 - Modify: `crates/launcher/src/package/published.rs`
 - Modify: callers the compiler finds (`crates/launcher/src/bin/nest-app.rs`, `getapps.rs` and `shelf.rs` tests, `home.rs` tests)
 - Modify: `tools/launcher/CATALOG.md` ("The catalog": format 2, `channel`)
 
 **Interfaces:**
+
 - Consumes: `Channel`, `Version::numbers_written` (Task 1).
 - Produces:
   - `Entry.channel: Channel`; written as `"channel"`; an entry without one is refused (`no channel`).
@@ -172,12 +176,14 @@ git commit -m "launcher: give catalog entries a channel, as catalog format 2"
 ### Task 3: the Beta apps setting, and what Get apps offers
 
 **Files:**
+
 - Modify: `crates/launcher/src/state.rs` (`State.beta`, load, save)
 - Modify: `crates/launcher/src/home.rs` (`Row::Beta`, `ROWS`, the setting's steps, keeping `shelf.beta` in step)
 - Modify: `crates/launcher/src/shelf.rs` (`Shelf.beta`, entry choice, `Row.beta`)
 - Modify: `crates/launcher/src/render.rs` (`row_text`, `row_state`)
 
 **Interfaces:**
+
 - Consumes: `Entry.channel`, `Channel` (Tasks 1 and 2).
 - Produces:
   - `State.beta: bool`, default `false`, saved as `"beta": true` only when true (as `tz` is), read as a bool.
@@ -251,10 +257,12 @@ git commit -m "launcher: add a beta apps setting choosing what get apps offers"
 ### Task 4: `nest-app` for CI
 
 **Files:**
+
 - Modify: `crates/launcher/src/bin/nest-app.rs`
 - Modify: `tools/launcher/APPS.md` ("Publishing")
 
 **Interfaces:**
+
 - Consumes: Tasks 1 and 2.
 - Produces (usage text and the file's doc comment updated to match):
   - `nest-app pack FOLDER ... [--build N]`: the packed `app.json`'s version is `version.with_build(N)`; refused when it already has 4 numbers.
@@ -307,12 +315,14 @@ git commit -m "launcher: publish by channel, with build numbers and pruning"
 ### Task 5: build any app for the unit, and the start-and-stop check
 
 **Files:**
+
 - Modify: `crates/launcher/build-unit.sh`
 - Create: `crates/launcher/start-check.sh`
 - Create: `crates/launcher/tests/boot/start.sh`
 - Modify: `.github/workflows/ci.yml` (run `start.sh` with the other boot tests)
 
 **Interfaces:**
+
 - Produces:
   - `sh crates/launcher/build-unit.sh [PACKAGE PROGRAM]`: default `launcher nest-launcher`; writes and prints `build/PROGRAM-armv7`. Nothing else changes (`build/nest-launcher-armv7` as before).
   - `sh crates/launcher/start-check.sh PROGRAM`: starts `PROGRAM` with no `NEST_APP_DIR` (the apps' simulator path), fails if it has exited after `NEST_START_WAIT` seconds (default 3), sends SIGTERM, fails if it has not exited `NEST_STOP_WAIT` seconds (default 3) later (and then kills it). One line on stderr says which. Exit 0 on pass.
@@ -346,11 +356,13 @@ git commit -m "launcher: build any app for the unit and check it starts and stop
 ### Task 6: `publish-apps.sh`
 
 **Files:**
+
 - Create: `crates/launcher/publish-apps.sh`
 - Create: `crates/launcher/tests/boot/publish.sh`
 - Modify: `.github/workflows/ci.yml` (run `publish.sh` with the boot tests)
 
 **Interfaces:**
+
 - Consumes: `nest-app meta|pack --build --sign -|publish --channel|catalog|prune` (Task 4), `build-unit.sh PACKAGE PROGRAM`, `start-check.sh` (Task 5).
 - Produces: `sh crates/launcher/publish-apps.sh [ID...]`, run from the repository root:
   - Environment: `NEST_SIGNING_KEY` (the key file's text; required), `NEST_BUILD` (the fourth number; required), `NEST_APP` (the `nest-app` program; default `nest-app` on `PATH`), `NEST_PUBLISH_FOLDER` (publish to a folder, for the test; passed as `--folder`), `NEST_SKIP_BUILD` (test only: take `build/PROGRAM-armv7` and `target/debug/PROGRAM` as already there).
@@ -391,10 +403,12 @@ git commit -m "launcher: publish every changed app as a beta, and stable ones"
 ### Task 7: the publish workflow, and the docs
 
 **Files:**
+
 - Create: `.github/workflows/publish.yml`
 - Modify: `AGENTS.md` (Security: the Spotify icon may also be in its published packages; Build commands: `publish-apps.sh`), `README.md` (Get apps row in the status table), `tools/launcher/CATALOG.md` (status paragraph: what this adds)
 
 **Interfaces:**
+
 - Consumes: `publish-apps.sh` (Task 6).
 - Produces: the workflow `publish`:
   - `on: workflow_run: { workflows: [ci], types: [completed], branches: [main] }` and `workflow_dispatch` with an optional input `apps` (space-separated ids).

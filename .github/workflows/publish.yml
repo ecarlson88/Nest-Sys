@@ -1,0 +1,62 @@
+# After `ci` passes on a push to main: publishes every app that changed since
+# it was last published to Get apps, as a beta, and as a stable when app.json
+# says so (crates/launcher/publish-apps.sh, tools/launcher/AUTOPUBLISH.md).
+# By hand, with app ids, republishes those apps whether they changed or not.
+# The run number is each beta's build number, so this file's name and
+# `name: publish` stay as they are: a new workflow starts counting again.
+name: publish
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      apps:
+        description: App ids to publish, separated by spaces (none for every changed app)
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # All of history: an app has changed when git finds changes since the
+      # commit its published beta was packed from.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || 'main' }}
+          fetch-depth: 0
+      # On a branch, so pack records the branch main.
+      - run: git checkout -B main
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      # ring (the launcher's TLS) compiles C for the unit, which zig does.
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.16.0
+      - run: cargo install --locked cargo-zigbuild@0.23.4
+      - run: cargo build --locked -p launcher --bin nest-app
+      # The key goes to this step alone; publish-apps.sh hands it to nest-app
+      # on stdin.
+      - name: publish-apps.sh
+        env:
+          NEST_SIGNING_KEY: ${{ secrets.NEST_SIGNING_KEY }}
+          NEST_BUILD: ${{ github.run_number }}
+          NEST_APP: target/debug/nest-app
+          GH_TOKEN: ${{ github.token }}
+          APPS: ${{ inputs.apps }}
+        run: |
+          # shellcheck disable=SC2086 # APPS is split into ids
+          sh crates/launcher/publish-apps.sh $APPS
