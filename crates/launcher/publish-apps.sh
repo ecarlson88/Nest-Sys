@@ -17,7 +17,7 @@
 # packages no entry names are pruned.
 #
 # NEST_SIGNING_KEY is the key file's text, which goes to nest-app on stdin
-# only. NEST_BUILD is the build number. NEST_APP is the nest-app program
+# only and is taken out of the environment first. NEST_BUILD is the build number. NEST_APP is the nest-app program
 # (default nest-app). NEST_PUBLISH_FOLDER publishes to a folder instead of the
 # release, NEST_TRUST names a public key file catalog and prune trust besides
 # the built-in ones, and NEST_SKIP_BUILD takes build/PROGRAM-armv7 and
@@ -32,6 +32,10 @@ if [ -z "${NEST_SIGNING_KEY:-}" ]; then
     echo "publish-apps: NEST_SIGNING_KEY is not set" >&2
     exit 2
 fi
+# Kept in an unexported variable, out of the environment of the builds and
+# of the programs start-check.sh runs.
+key=$NEST_SIGNING_KEY
+unset NEST_SIGNING_KEY
 case ${NEST_BUILD:-} in
     '' | *[!0-9]*)
         echo "publish-apps: NEST_BUILD is not a number" >&2
@@ -55,7 +59,7 @@ trusting() { # trusting COMMAND ARG...: released, also trusting NEST_TRUST
     released "$@"
 }
 keyed() { # keyed COMMAND ARG...: nest-app COMMAND, given the key on stdin
-    printf '%s\n' "$NEST_SIGNING_KEY" | "$@" --sign -
+    printf '%s\n' "$key" | "$@" --sign -
 }
 reason() { # the first line of the last error, without nest-app's name
     sed -n '1{s/^nest-app: //;s/^start-check: //;p;}' "$work/error"

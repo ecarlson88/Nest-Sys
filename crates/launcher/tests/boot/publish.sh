@@ -49,10 +49,10 @@ app() { # app ID APP_JSON: a crate under apps/ID with package/app.json
     echo 'fn main() {}' >"$repo/apps/$1/src/main.rs"
     [ -z "$2" ] || echo "$2" >"$repo/apps/$1/package/app.json"
 }
-program() { # program NAME: the stand-in for the unit's build and the host's
+program() { # program NAME: the stand-in for the unit's build and the host's, noting its environment
     mkdir -p "$repo/build" "$repo/target/debug"
     for file in "$repo/build/$1-armv7" "$repo/target/debug/$1"; do
-        printf '#!/bin/sh\n%s\n' "trap 'exit 0' TERM; while :; do sleep 0.1; done" >"$file"
+        printf '#!/bin/sh\nenv >>"%s"\n%s\n' "$top/out/env" "trap 'exit 0' TERM; while :; do sleep 0.1; done" >"$file"
         chmod 755 "$file"
     done
 }
@@ -149,7 +149,8 @@ named_apps_are_published_unchanged_or_not() {
 }
 
 the_key_is_never_written_or_printed() {
-    no "no output holds the key" grep -rqF -- "$NEST_SIGNING_KEY" "$top/out"
+    ok "an app's check ran" test -s "$top/out/env"
+    no "no output or app's environment holds the key" grep -rqF -- "$NEST_SIGNING_KEY" "$top/out"
     no "no file holds the key" grep -rqF --exclude-dir=key -- "$NEST_SIGNING_KEY" "$top"
     is "the temporary folder is left empty" "$(find "$TMPDIR" -mindepth 1 | wc -l | tr -d ' ')" 0
 }
