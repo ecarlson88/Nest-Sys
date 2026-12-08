@@ -50,7 +50,7 @@ fn draw(home: &Home, canvas: &mut Canvas, m: &mut Motion) {
         Mode::Settings { row, editing } => settings(home, *row, *editing, canvas, m),
         Mode::Info => info(home, canvas),
         Mode::GetApps { row } => get_apps(home, *row, canvas, m),
-        Mode::GetApp { id, confirm } => get_app(home, id, *confirm, canvas),
+        Mode::GetApp { id, confirm, back } => get_app(home, id, *confirm, *back, canvas),
         Mode::Notice { title, detail, .. } => {
             status(canvas, title, detail);
             hint(canvas, 400.0, "Click to go back");
@@ -266,6 +266,7 @@ fn row_state(row: &ShelfRow) -> (String, u32) {
     match &row.can {
         Can::Install => (format!("Not installed, {available} to get"), DIM),
         Can::Update => (format!("{installed}, update to {available}"), ACCENT),
+        Can::Remove if row.available.is_none() && row.beta_only => (format!("{installed}, beta only"), DIM),
         Can::Remove if row.available.is_none() => (format!("{installed}, not in the catalog"), DIM),
         Can::Remove => (format!("Installed {installed}"), DIM),
         Can::NeedsLauncher(min) => (format!("{available} needs launcher {min}"), DIM),
@@ -301,7 +302,7 @@ fn get_apps(home: &Home, row: usize, canvas: &mut Canvas, m: &mut Motion) {
     canvas.text_centred(C, 416.0, &text, 19.0, Weight::Regular, 300.0, colour);
 }
 
-fn get_app(home: &Home, id: &str, confirm: bool, canvas: &mut Canvas) {
+fn get_app(home: &Home, id: &str, confirm: bool, back: bool, canvas: &mut Canvas) {
     let rows = home.shelf.rows(&home.catalog);
     let row = rows.iter().find(|r| r.id == id);
     let job = home.shelf.job.as_ref();
@@ -344,24 +345,36 @@ fn get_app(home: &Home, id: &str, confirm: bool, canvas: &mut Canvas) {
             Can::Nothing => ("Up to date".to_owned(), DIM, None),
         },
     };
-    if let Some(pill) = pill {
-        let half = (canvas.fonts.width(&action, 28.0, Weight::Bold) / 2.0 + 10.0).min(150.0);
-        canvas.line(C - half, 292.0, C + half, 292.0, 60.0, pill);
+    // The action, then Back under it; the one chosen is outlined.
+    let on_back = back || !home.get_app_has_action(id);
+    match pill {
+        Some(fill) => pill_button(canvas, 292.0, &action, fill, !on_back),
+        None => canvas.text_centred(C, 292.0, &action, 28.0, Weight::Bold, 300.0, colour),
     }
-    canvas.text_centred(C, 292.0, &action, 28.0, Weight::Bold, 300.0, colour);
+    pill_button(canvas, 360.0, "Back", TRACK, on_back);
 
     match said {
-        Some(Ok(version)) if version.is_empty() => hint(canvas, 352.0, "Removed"),
+        Some(Ok(version)) if version.is_empty() => hint(canvas, 418.0, "Removed"),
         // The state line above says what is installed now.
         Some(Ok(_)) => {}
         Some(Err(why)) => {
-            for (i, line) in canvas.fonts.wrap(why, 19.0, Weight::Regular, 300.0, 2).iter().enumerate() {
-                canvas.text_centred(C, 346.0 + 24.0 * i as f32, line, 19.0, Weight::Regular, 320.0, RED);
+            for (i, line) in canvas.fonts.wrap(why, 19.0, Weight::Regular, 280.0, 2).iter().enumerate() {
+                canvas.text_centred(C, 412.0 + 24.0 * i as f32, line, 19.0, Weight::Regular, 300.0, RED);
             }
         }
         None => {}
     }
-    hint(canvas, 410.0, "Hold to go back");
+}
+
+/// A pill with `text` centred at `y`, filled `fill`; `chosen` outlines it,
+/// for the one a click would do.
+fn pill_button(canvas: &mut Canvas, y: f32, text: &str, fill: u32, chosen: bool) {
+    let half = (canvas.fonts.width(text, 28.0, Weight::Bold) / 2.0 + 10.0).min(150.0);
+    if chosen {
+        canvas.line(C - half, y, C + half, y, 66.0, FG);
+    }
+    canvas.line(C - half, y, C + half, y, 60.0, fill);
+    canvas.text_centred(C, y, text, 28.0, Weight::Bold, 300.0, FG);
 }
 
 fn info(home: &Home, canvas: &mut Canvas) {
@@ -447,12 +460,17 @@ mod tests {
             can: Can::Install,
             entry: None,
             beta: true,
+            beta_only: false,
         };
         assert_eq!(row_state(&row).0, "Not installed, 0.2.0.417 beta to get");
         let row = ShelfRow { installed: Some("0.2.0".into()), can: Can::Update, ..row };
         assert_eq!(row_state(&row).0, "0.2.0, update to 0.2.0.417 beta");
         let row = ShelfRow { beta: false, available: Some("0.2.1".into()), ..row };
         assert_eq!(row_state(&row).0, "0.2.0, update to 0.2.1");
+        let hidden = ShelfRow { available: None, can: Can::Remove, beta_only: true, ..row.clone() };
+        assert_eq!(row_state(&hidden).0, "0.2.0, beta only");
+        let gone = ShelfRow { beta_only: false, ..hidden };
+        assert_eq!(row_state(&gone).0, "0.2.0, not in the catalog");
         let row =
             ShelfRow { installed: Some("0.2.0.417".into()), available: Some("0.2.0.418".into()), beta: true, ..row };
         let canvas = Canvas::new(FACE);
@@ -519,9 +537,9 @@ mod tests {
         for mode in [
             Mode::GetApps { row: 0 },
             Mode::GetApps { row: 9 },
-            Mode::GetApp { id: "qsys".into(), confirm: false },
-            Mode::GetApp { id: "avc".into(), confirm: true },
-            Mode::GetApp { id: "gone".into(), confirm: false },
+            Mode::GetApp { id: "qsys".into(), confirm: false, back: false },
+            Mode::GetApp { id: "avc".into(), confirm: true, back: false },
+            Mode::GetApp { id: "gone".into(), confirm: false, back: false },
         ] {
             h.mode = mode.clone();
             r.frame(&h, &mut canvas, 0);
@@ -536,7 +554,7 @@ mod tests {
             installing: false,
         });
         h.shelf.error = Some("Can't reach the server".into());
-        h.mode = Mode::GetApp { id: "qsys".into(), confirm: false };
+        h.mode = Mode::GetApp { id: "qsys".into(), confirm: false, back: false };
         r.frame(&h, &mut canvas, 0);
         assert!(lit(&canvas) > 1000);
     }

@@ -62,10 +62,12 @@ pub enum Mode {
     GetApps {
         row: usize,
     },
-    /// One app of Get apps, by id. `confirm`: Remove was clicked once.
+    /// One app of Get apps, by id: its action, then Back. `confirm`: Remove
+    /// was clicked once. `back`: Back is chosen, not the action.
     GetApp {
         id: String,
         confirm: bool,
+        back: bool,
     },
     /// A message over the list (an app that failed), until a click or
     /// `until_ms`.
@@ -254,7 +256,7 @@ impl Home {
                 self.on_get_apps(ev, row);
                 None
             }
-            Mode::GetApp { id, confirm } => self.on_get_app(ev, &id, confirm),
+            Mode::GetApp { id, confirm, back } => self.on_get_app(ev, &id, confirm, back),
             Mode::Notice { .. } => {
                 if matches!(ev, Event::Click | Event::Hold) {
                     self.mode = Mode::List;
@@ -364,7 +366,7 @@ impl Home {
             Event::Click => {
                 self.sounds.push(Sound::Click);
                 match rows.get(row) {
-                    Some(r) => self.mode = Mode::GetApp { id: r.id.clone(), confirm: false },
+                    Some(r) => self.mode = Mode::GetApp { id: r.id.clone(), confirm: false, back: false },
                     None => self.back_to_list(Entry::GetApps),
                 }
             }
@@ -373,14 +375,38 @@ impl Home {
         }
     }
 
-    fn on_get_app(&mut self, ev: Event, id: &str, confirm: bool) -> Option<Action> {
+    /// Whether app `id`'s page has an action to choose besides Back: no
+    /// work under way, and Install, Update or Remove to do.
+    pub fn get_app_has_action(&self, id: &str) -> bool {
+        self.shelf.job.is_none()
+            && self.shelf.rows(&self.catalog).iter().find(|r| r.id == id).is_some_and(|r| match r.can {
+                Can::Install | Can::Update => r.entry.is_some(),
+                Can::Remove => true,
+                _ => false,
+            })
+    }
+
+    fn on_get_app(&mut self, ev: Event, id: &str, confirm: bool, back: bool) -> Option<Action> {
         let rows = self.shelf.rows(&self.catalog);
         let at = rows.iter().position(|r| r.id == id);
+        let on_back = back || !self.get_app_has_action(id);
         match ev {
-            Event::Turn(_) if confirm => self.mode = Mode::GetApp { id: id.to_owned(), confirm: false },
-            Event::Hold => self.mode = Mode::GetApps { row: at.unwrap_or(0) },
+            Event::Turn(detents) => {
+                let steps = self.gear.feed(detents);
+                if steps == 0 {
+                    return None;
+                }
+                // The action is above Back: turning on goes down to Back.
+                let to_back = if self.get_app_has_action(id) { steps > 0 } else { true };
+                self.sounds.push(if to_back == on_back { Sound::End } else { Sound::Tick });
+                self.mode = Mode::GetApp { id: id.to_owned(), confirm: false, back: to_back };
+            }
+            Event::Click if on_back => {
+                self.sounds.push(Sound::Click);
+                self.mode = Mode::GetApps { row: at.unwrap_or(0) };
+            }
             Event::Click => {
-                let Some(row) = at.map(|i| &rows[i]).filter(|_| self.shelf.job.is_none()) else {
+                let Some(row) = at.map(|i| &rows[i]) else {
                     self.sounds.push(Sound::End);
                     return None;
                 };
@@ -389,7 +415,7 @@ impl Home {
                     (Can::Remove, _) if confirm => Command::Remove(row.id.clone()),
                     (Can::Remove, _) => {
                         self.sounds.push(Sound::Click);
-                        self.mode = Mode::GetApp { id: id.to_owned(), confirm: true };
+                        self.mode = Mode::GetApp { id: id.to_owned(), confirm: true, back: false };
                         return None;
                     }
                     _ => {
@@ -399,7 +425,9 @@ impl Home {
                 };
                 self.sounds.push(Sound::Click);
                 self.shelf.start(row, matches!(command, Command::Remove(_)));
-                self.mode = Mode::GetApp { id: id.to_owned(), confirm: false };
+                // Back stays chosen once the work is done, so a stray click
+                // after it never starts another.
+                self.mode = Mode::GetApp { id: id.to_owned(), confirm: false, back: true };
                 return Some(Action::Work(command));
             }
             _ => {}
@@ -770,33 +798,62 @@ mod tests {
         h.mode = Mode::GetApps { row: 0 };
         h.handle(turn(1), 0);
         h.handle(Event::Click, 0);
-        assert_eq!(h.mode, Mode::GetApp { id: "timer".into(), confirm: false });
+        assert_eq!(h.mode, Mode::GetApp { id: "timer".into(), confirm: false, back: false });
         let Some(Action::Work(Command::Get(entry))) = h.handle(Event::Click, 0) else { panic!("{:?}", h.mode) };
         assert_eq!(entry.id.as_str(), "timer");
         assert_eq!(h.shelf.job.as_ref().map(|job| job.id.as_str()), Some("timer"));
-        assert_eq!(h.handle(Event::Click, 0), None, "one job at a time");
+        assert_eq!(h.mode, Mode::GetApp { id: "timer".into(), confirm: false, back: true }, "Back is chosen");
         h.tick(120_000);
         assert!(!h.asleep);
         h.shelf.report(crate::getapps::Report::Done { id: "timer".into(), result: Ok("1.0".into()) });
-        h.handle(Event::Hold, 120_000);
+        assert_eq!(h.handle(Event::Click, 120_000), None, "a click after the work goes back");
         assert_eq!(h.mode, Mode::GetApps { row: 1 });
-        h.handle(Event::Hold, 120_000);
-        assert_eq!(h.focused(), Entry::GetApps);
     }
 
     #[test]
     fn an_update_is_one_click_and_a_remove_two() {
         let mut h = with_catalog();
-        h.mode = Mode::GetApp { id: "avc".into(), confirm: false };
+        h.mode = Mode::GetApp { id: "avc".into(), confirm: false, back: false };
         assert!(matches!(h.handle(Event::Click, 0), Some(Action::Work(Command::Get(_)))));
         h.shelf.report(crate::getapps::Report::Done { id: "avc".into(), result: Ok("2.0".into()) });
         h.catalog.apps[0].version = Some("2.0".into());
+        h.handle(turn(-1), 0);
+        assert_eq!(h.mode, Mode::GetApp { id: "avc".into(), confirm: false, back: false });
         assert_eq!(h.handle(Event::Click, 0), None);
-        assert_eq!(h.mode, Mode::GetApp { id: "avc".into(), confirm: true });
+        assert_eq!(h.mode, Mode::GetApp { id: "avc".into(), confirm: true, back: false });
         h.handle(turn(1), 0);
-        assert_eq!(h.mode, Mode::GetApp { id: "avc".into(), confirm: false }, "a turn takes it back");
+        assert_eq!(h.mode, Mode::GetApp { id: "avc".into(), confirm: false, back: true }, "a turn takes it back");
+        h.handle(turn(-1), 0);
         h.handle(Event::Click, 0);
         assert_eq!(h.handle(Event::Click, 0), Some(Action::Work(Command::Remove("avc".into()))));
         assert!(h.shelf.job.as_ref().is_some_and(|job| job.removing));
+    }
+
+    #[test]
+    fn back_on_an_apps_page_is_a_turn_and_a_click_and_a_hold_does_nothing() {
+        let mut h = with_catalog();
+        h.mode = Mode::GetApps { row: 1 };
+        h.handle(Event::Click, 0);
+        let page = h.mode.clone();
+        let Mode::GetApp { id, back: false, .. } = page.clone() else { panic!("{page:?}") };
+        h.handle(Event::Hold, 0);
+        assert_eq!(h.mode, page, "a hold stays on the page");
+        h.handle(turn(1), 0);
+        assert_eq!(h.mode, Mode::GetApp { id: id.clone(), confirm: false, back: true });
+        h.handle(turn(1), 0);
+        assert_eq!(h.mode, Mode::GetApp { id, confirm: false, back: true }, "Back is the last");
+        assert_eq!(h.handle(Event::Click, 0), None);
+        assert_eq!(h.mode, Mode::GetApps { row: 1 });
+    }
+
+    #[test]
+    fn a_page_with_nothing_to_do_has_back_alone() {
+        let mut h = with_catalog();
+        h.mode = Mode::GetApp { id: "gone".into(), confirm: false, back: false };
+        assert!(!h.get_app_has_action("gone"));
+        h.handle(turn(-1), 0);
+        assert_eq!(h.mode, Mode::GetApp { id: "gone".into(), confirm: false, back: true });
+        h.handle(Event::Click, 0);
+        assert!(matches!(h.mode, Mode::GetApps { .. }));
     }
 }

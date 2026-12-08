@@ -59,6 +59,9 @@ pub struct Row {
     pub entry: Option<Entry>,
     /// The entry is a beta.
     pub beta: bool,
+    /// Installed, and the catalog has only a beta of it, which Beta apps
+    /// being off hides.
+    pub beta_only: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -102,6 +105,17 @@ impl Shelf {
         self.published.as_ref()?.offered(id, self.beta).filter(|e| e.kind == Kind::App)
     }
 
+    /// Whether the catalog has a beta of app `id` for this unit that Beta
+    /// apps being off hides.
+    fn hidden_beta(&self, id: &str) -> bool {
+        !self.beta
+            && self
+                .published
+                .as_ref()
+                .and_then(|p| p.entry(id, Channel::Beta))
+                .is_some_and(|e| e.kind == Kind::App && e.for_this_device())
+    }
+
     /// Whether the catalog has a newer version of `app` that this launcher
     /// can run: the mark on its icon.
     pub fn has_update(&self, app: &App) -> bool {
@@ -135,6 +149,7 @@ impl Shelf {
                 can,
                 entry: None,
                 beta: entry.channel == Channel::Beta,
+                beta_only: false,
             });
         }
         for app in &catalog.apps {
@@ -155,6 +170,7 @@ impl Shelf {
                 can,
                 entry: entry.cloned(),
                 beta: entry.is_some_and(|e| e.channel == Channel::Beta),
+                beta_only: entry.is_none() && self.hidden_beta(&app.id),
             });
         }
         let mut ids: Vec<&str> = self
@@ -180,6 +196,7 @@ impl Shelf {
                 },
                 entry: Some(e.clone()),
                 beta: e.channel == Channel::Beta,
+                beta_only: false,
             })
             .collect();
         more.sort_by_key(|row| row.name.to_lowercase());
@@ -374,7 +391,11 @@ mod tests {
     fn an_installed_beta_only_app_with_beta_off_can_be_removed() {
         let s = shelf_with(catalog_both(), false);
         let rows = s.rows(&installed(&[("fresh", "0.1.0.9")]));
-        assert_eq!(rows.iter().find(|r| r.id == "fresh").unwrap().can, Can::Remove);
+        let fresh = rows.iter().find(|r| r.id == "fresh").unwrap();
+        assert_eq!((fresh.can.clone(), fresh.available.as_deref(), fresh.beta_only), (Can::Remove, None, true));
+        let on = shelf_with(catalog_both(), true);
+        let rows = on.rows(&installed(&[("fresh", "0.1.0.9")]));
+        assert!(!rows.iter().find(|r| r.id == "fresh").unwrap().beta_only);
     }
 
     #[test]
