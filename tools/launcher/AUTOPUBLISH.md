@@ -92,7 +92,8 @@ what a one-line change in `app.json` says as well.
   stable. Units get a format-2 launcher over SSH, as now.
 - An app has at most one entry per channel; `put` refuses a version not
   newer than that channel's.
-- A beta is `<version>.<run>`: `0.2.0` merged in run 417 is `0.2.0.417`.
+- A beta is `<version>.<run>`, the version written out to three numbers
+  first: `0.2.0` merged in run 417 is `0.2.0.417`, and so is `0.2`.
   The run number only rises, so every beta is newer than the one before
   for the same version. Stable `0.2.0` is below beta `0.2.0.417`, which is
   right: the beta is that code or later.

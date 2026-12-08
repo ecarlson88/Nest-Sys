@@ -135,13 +135,16 @@ impl Version {
         self.text.split('.').count()
     }
 
-    /// This version with a build number as its fourth number; refused if
-    /// it already has four.
+    /// This version with a build number as its fourth number, written out
+    /// to three numbers first (`1.2` with 417 is `1.2.0.417`), so it sorts
+    /// below every later three-number version; refused if it already has
+    /// four.
     pub fn with_build(&self, build: u32) -> Result<Version> {
         if self.numbers_written() == 4 {
             return err(format!("version {self} already has 4 numbers, so it has no room for a build number"));
         }
-        Version::parse(&format!("{self}.{build}"))
+        let [a, b, c, _] = self.numbers;
+        Version::parse(&format!("{a}.{b}.{c}.{build}"))
     }
 }
 
@@ -347,6 +350,16 @@ mod tests {
         assert!(v > Version::parse("0.2.0").unwrap());
         assert!(v < Version::parse("0.2.1").unwrap());
         assert!(Version::parse("0.2.0.1").unwrap().with_build(2).is_err());
+    }
+
+    #[test]
+    fn a_build_number_goes_after_three_numbers_however_many_are_written() {
+        let built = |text: &str| Version::parse(text).unwrap().with_build(417).unwrap().to_string();
+        assert_eq!(built("1"), "1.0.0.417");
+        assert_eq!(built("1.2"), "1.2.0.417");
+        let beta = Version::parse("1.2").unwrap().with_build(417).unwrap();
+        assert!(beta < Version::parse("1.2.1").unwrap().with_build(418).unwrap());
+        assert!(beta < Version::parse("1.2.1").unwrap());
     }
 
     #[test]

@@ -266,9 +266,10 @@ tracked files have changes unless given `--dirty` (the commit is then marked
 
 **Publishing**, for Get apps ([CATALOG.md](CATALOG.md)): CI publishes an app
 on merge to `main`, as a beta with the run number as its fourth version number
-(`0.2.0` becomes `0.2.0.57`); see [AUTOPUBLISH.md](AUTOPUBLISH.md). To promote
-an app to the stable channel, set `"channel": "stable"` in its `app.json` with
-a newer version of at most three numbers, and merge. Units show betas only
+(`0.2.0` becomes `0.2.0.57`, and so does `0.2`); see
+[AUTOPUBLISH.md](AUTOPUBLISH.md). To promote an app to the stable channel, set
+`"channel": "stable"` in its `app.json` with a newer version of at most three
+numbers, and merge. Units show betas only
 with Beta apps on in Settings.
 
 By hand, for when CI is down, needs Erik's key file and the GitHub CLI (`gh`,

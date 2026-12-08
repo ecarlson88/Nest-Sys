@@ -20,7 +20,8 @@
 //! `+dirty`). `keygen` writes the private key (its seed, readable by its
 //! owner alone) to KEYFILE and the public key to KEYFILE.pub, and prints the
 //! public key. `--build N` gives the packed `app.json` (not the folder's)
-//! the version with N as its fourth number, and the default file name that
+//! the version with N as its fourth number (written out to three numbers
+//! first: `1.2` becomes `1.2.0.N`), and the default file name that
 //! version; a version of four numbers is refused. `--sign -` (here and in
 //! `publish` and `unpublish`) reads the key's text from stdin; it is never
 //! shown or kept.

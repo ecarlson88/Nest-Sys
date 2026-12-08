@@ -13,7 +13,8 @@
 # app.json's version; never when that commit comes after this one. A changed
 # app is built for the unit and for here, checked to start and stop
 # (start-check.sh) unless app.json turns that off, packed with NEST_BUILD as
-# the version's fourth number and published as a beta; a stable app is then
+# the version's fourth number (after writing the version out to three:
+# 1.2 becomes 1.2.0.417) and published as a beta; a stable app is then
 # packed without it and published as a stable. Then the packages no entry
 # names are pruned.
 #
@@ -76,6 +77,9 @@ reason() { # the first line of the last error, without nest-app's name
 }
 entry() { # entry ID CHANNEL FIELD: a field of the catalog's entry
     awk -F '\t' -v id="$1" -v channel="$2" -v field="$3" '$1 == id && $3 == channel { print $field }' "$work/catalog"
+}
+padded() { # padded VERSION: written out to three numbers, as pack does before the build number
+    awk -v v="$1" 'BEGIN { n = split(v, x, "."); printf "%d.%d.%d\n", x[1], (n > 1 ? x[2] : 0), (n > 2 ? x[3] : 0) }'
 }
 older() { # older A B: version A comes before version B
     awk -v a="$1" -v b="$2" 'BEGIN {
@@ -183,7 +187,7 @@ END
         fail "$(reason)"
         continue
     fi
-    beta=$version.$NEST_BUILD
+    beta=$(padded "$version").$NEST_BUILD
     file=$work/$id-$beta.nestapp
     if ! keyed "$nest_app" pack "$folder/package" --program "$work/$id/$program" --build "$NEST_BUILD" \
         -o "$file" >/dev/null 2>"$work/error"; then

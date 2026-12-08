@@ -92,10 +92,13 @@ git -C "$repo" add .gitignore
 app one '{ "id": "one", "name": "One", "version": "0.1.0", "exec": "bin/one" }'
 app two '{ "id": "two", "name": "Two", "version": "0.2.0", "exec": "bin/two", "channel": "stable",
   "ci": { "start_check": false } }'
+app three '{ "id": "three", "name": "Three", "version": "0.3", "exec": "bin/three", "channel": "stable",
+  "ci": { "start_check": false } }'
 app odd '{ "id": "odd", "name": "Odd", "version": "0.1.0", "exec": "lib/odd" }'
 app empty ''
 program one
 program two
+program three
 commit apps
 
 first_run_publishes_every_app_that_fits() {
@@ -107,6 +110,9 @@ first_run_publishes_every_app_that_fits() {
     is "two is a stable" "$(entry two stable)" 0.2.0
     ok "the summary says one was published" said "one: published 0.1.0.1 beta"
     ok "the summary says two was published" said "two: published 0.2.0.1 beta, 0.2.0 stable"
+    is "a two-number version is written out to three before the build" "$(entry three beta)" 0.3.0.1
+    is "three is a stable as written" "$(entry three stable)" 0.3
+    ok "the summary gives three's beta as published" said "three: published 0.3.0.1 beta, 0.3 stable"
     ok "the summary goes to the step summary" grep -qF "two: published 0.2.0.1 beta, 0.2.0 stable" "$top/summary"
 }
 
