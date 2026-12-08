@@ -1,0 +1,193 @@
+#!/bin/sh
+# Publishes the apps that changed since they were last published, as CI does
+# after every merge to main. Run from the repository root:
+#
+#     NEST_SIGNING_KEY=... NEST_BUILD=417 sh crates/launcher/publish-apps.sh [ID...]
+#
+# With IDs, those apps, each published whether it changed or not; without,
+# every apps/*/ folder whose package/app.json `nest-app meta` takes and whose
+# crate (apps/ID/Cargo.toml) is there. An app has changed when the catalog has
+# no beta of it, or git finds changes to apps/ID, crates/nest-ui,
+# crates/launcher/src/package or Cargo.lock since the commit its beta was
+# packed from, or (for a stable app) the catalog's stable is older than
+# app.json's version. A changed app is built for the unit and for here, checked
+# to start and stop (start-check.sh) unless app.json turns that off, packed
+# with NEST_BUILD as the version's fourth number and published as a beta; a
+# stable app is then packed without it and published as a stable. Then the
+# packages no entry names are pruned.
+#
+# NEST_SIGNING_KEY is the key file's text, which goes to nest-app on stdin
+# only. NEST_BUILD is the build number. NEST_APP is the nest-app program
+# (default nest-app). NEST_PUBLISH_FOLDER publishes to a folder instead of the
+# release, NEST_TRUST names a public key file catalog and prune trust besides
+# the built-in ones, and NEST_SKIP_BUILD takes build/PROGRAM-armv7 and
+# target/debug/PROGRAM as built (both for the tests).
+#
+# Prints one line per app (also to $GITHUB_STEP_SUMMARY when set) and exits 1
+# if any changed app failed; the others are still published.
+set -u
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+nest_app=${NEST_APP:-nest-app}
+if [ -z "${NEST_SIGNING_KEY:-}" ]; then
+    echo "publish-apps: NEST_SIGNING_KEY is not set" >&2
+    exit 2
+fi
+case ${NEST_BUILD:-} in
+    '' | *[!0-9]*)
+        echo "publish-apps: NEST_BUILD is not a number" >&2
+        exit 2
+        ;;
+esac
+work=$(mktemp -d) || exit 2
+trap 'rm -rf "$work"' EXIT
+tab=$(printf '\t')
+
+released() { # released COMMAND ARG...: nest-app on the release, or the folder
+    if [ -n "${NEST_PUBLISH_FOLDER:-}" ]; then
+        set -- "$@" --folder "$NEST_PUBLISH_FOLDER"
+    fi
+    "$nest_app" "$@"
+}
+trusting() { # trusting COMMAND ARG...: released, also trusting NEST_TRUST
+    if [ -n "${NEST_TRUST:-}" ]; then
+        set -- "$@" --trust "$NEST_TRUST"
+    fi
+    released "$@"
+}
+keyed() { # keyed COMMAND ARG...: nest-app COMMAND, given the key on stdin
+    printf '%s\n' "$NEST_SIGNING_KEY" | "$@" --sign -
+}
+reason() { # the first line of the last error, without nest-app's name
+    sed -n '1{s/^nest-app: //;s/^start-check: //;p;}' "$work/error"
+}
+entry() { # entry ID CHANNEL FIELD: a field of the catalog's entry
+    awk -F '\t' -v id="$1" -v channel="$2" -v field="$3" '$1 == id && $3 == channel { print $field }' "$work/catalog"
+}
+older() { # older A B: version A comes before version B
+    awk -v a="$1" -v b="$2" 'BEGIN {
+        n = split(a, x, "."); m = split(b, y, ".")
+        for (i = 1; i <= n && i <= m; i++) if (x[i] + 0 != y[i] + 0) exit !(x[i] + 0 < y[i] + 0)
+        exit !(n < m)
+    }'
+}
+note() {
+    echo "$1" >>"$work/summary"
+}
+failed=0
+fail() {
+    note "$id: failed ($1)"
+    failed=1
+}
+
+if ! trusting catalog >"$work/catalog" 2>"$work/error"; then
+    if [ "$(reason)" = "nothing is published" ]; then
+        : >"$work/catalog"
+    else
+        echo "publish-apps: the catalog: $(reason)" >&2
+        exit 1
+    fi
+fi
+named=$#
+if [ $# = 0 ]; then
+    for folder in apps/*/; do
+        [ -d "$folder" ] || continue
+        folder=${folder%/}
+        set -- "$@" "${folder#apps/}"
+    done
+fi
+: >"$work/summary"
+for id; do
+    folder=apps/$id
+    if ! line=$("$nest_app" meta "$folder/package" 2>"$work/error"); then
+        note "$id: skipped ($(reason))"
+        continue
+    fi
+    IFS=$tab read -r meta_id version channel program check <<END
+$line
+END
+    if [ "$meta_id" != "$id" ]; then
+        note "$id: skipped (app.json's id is $meta_id)"
+        continue
+    fi
+    crate=
+    if [ -f "$folder/Cargo.toml" ]; then
+        crate=$(sed -n 's/^name *= *"\(.*\)".*/\1/p' "$folder/Cargo.toml" | head -n 1)
+    fi
+    if [ -z "$crate" ]; then
+        note "$id: skipped (no crate in $folder)"
+        continue
+    fi
+    stable=$(entry "$id" stable 4)
+    stable_due=
+    if [ "$channel" = stable ] && { [ -z "$stable" ] || older "$stable" "$version"; }; then
+        stable_due=1
+    fi
+    if [ "$named" = 0 ] && [ -z "$stable_due" ] && [ -n "$(entry "$id" beta 4)" ]; then
+        commit=$(entry "$id" beta 6)
+        commit=${commit##* }
+        if [ -n "$commit" ] && git diff --quiet "$commit" HEAD -- "$folder" crates/nest-ui \
+            crates/launcher/src/package Cargo.lock 2>/dev/null; then
+            note "$id: unchanged"
+            continue
+        fi
+    fi
+
+    unit=build/$program-armv7
+    host=${CARGO_TARGET_DIR:-target}/debug/$program
+    if [ -z "${NEST_SKIP_BUILD:-}" ]; then
+        if ! sh "$here/build-unit.sh" "$crate" "$program" >/dev/null; then
+            fail "the build for the unit failed"
+            continue
+        fi
+        if [ "$check" = check ] && ! cargo build --locked -p "$crate" --bin "$program"; then
+            fail "the build for here failed"
+            continue
+        fi
+    fi
+    if [ "$check" = check ] && ! sh "$here/start-check.sh" "$host" 2>"$work/error"; then
+        fail "$(reason)"
+        continue
+    fi
+    # Packed as bin/PROGRAM, the name app.json's exec gives.
+    mkdir -p "$work/$id"
+    if ! cp "$unit" "$work/$id/$program" 2>"$work/error"; then
+        fail "$(reason)"
+        continue
+    fi
+    beta=$version.$NEST_BUILD
+    file=$work/$id-$beta.nestapp
+    if ! keyed "$nest_app" pack "$folder/package" --program "$work/$id/$program" --build "$NEST_BUILD" \
+        -o "$file" >/dev/null 2>"$work/error"; then
+        fail "pack: $(reason)"
+        continue
+    fi
+    if ! keyed released publish "$file" --channel beta >/dev/null 2>"$work/error"; then
+        fail "publish $beta: $(reason)"
+        continue
+    fi
+    if [ -z "$stable_due" ]; then
+        note "$id: published $beta beta"
+        continue
+    fi
+    file=$work/$id-$version.nestapp
+    if ! keyed "$nest_app" pack "$folder/package" --program "$work/$id/$program" -o "$file" \
+        >/dev/null 2>"$work/error"; then
+        fail "published $beta beta; pack $version: $(reason)"
+        continue
+    fi
+    if ! keyed released publish "$file" --channel stable >/dev/null 2>"$work/error"; then
+        fail "published $beta beta; publish $version stable: $(reason)"
+        continue
+    fi
+    note "$id: published $beta beta, $version stable"
+done
+
+if ! trusting prune >/dev/null 2>"$work/error" && [ "$(reason)" != "nothing is published" ]; then
+    note "prune: failed ($(reason))"
+    failed=1
+fi
+cat "$work/summary"
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    cat "$work/summary" >>"$GITHUB_STEP_SUMMARY"
+fi
+exit "$failed"

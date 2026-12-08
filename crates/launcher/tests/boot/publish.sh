@@ -1,0 +1,164 @@
+#!/bin/sh
+# publish-apps.sh's tests, in a git repository of stand-in apps whose
+# programs are shell scripts, publishing to a folder with a key made here.
+# They need nest-app built first:
+#
+#     cargo build -p launcher --bin nest-app
+#     dash crates/launcher/tests/boot/publish.sh
+set -u
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+# shellcheck disable=SC1091
+. "$here/lib.sh"
+script=$here/../../publish-apps.sh
+nest_app=$(CDPATH= cd -- "$here/../../../.." && pwd)/target/debug/nest-app
+if [ ! -x "$nest_app" ]; then
+    echo "no $nest_app: cargo build -p launcher --bin nest-app" >&2
+    exit 2
+fi
+top=$(mktemp -d) || exit 2
+trap 'rm -rf "$top"' EXIT
+repo=$top/repo
+mkdir -p "$top/key" "$top/out" "$top/bin"
+"$nest_app" keygen "$top/key/key" >/dev/null || exit 2
+NEST_SIGNING_KEY=$(cat "$top/key/key")
+NEST_TRUST=$top/key/key.pub
+NEST_PUBLISH_FOLDER=$top/site
+NEST_APP=$nest_app
+NEST_SKIP_BUILD=1
+NEST_START_WAIT=1
+NEST_STOP_WAIT=1
+TMPDIR=$top/tmp
+mkdir "$TMPDIR"
+export NEST_SIGNING_KEY NEST_TRUST NEST_PUBLISH_FOLDER NEST_APP NEST_SKIP_BUILD NEST_START_WAIT NEST_STOP_WAIT TMPDIR
+# A nest-app whose publish copies the package into the folder and then fails.
+cat >"$top/bin/failing-nest-app" <<'END'
+#!/bin/sh
+if [ "$1" = publish ]; then
+    cp "$2" "$NEST_PUBLISH_FOLDER/"
+    exit 1
+fi
+exec "$NEST_TEST_REAL" "$@"
+END
+chmod 755 "$top/bin/failing-nest-app"
+NEST_TEST_REAL=$nest_app
+export NEST_TEST_REAL
+
+app() { # app ID APP_JSON: a crate under apps/ID with package/app.json
+    mkdir -p "$repo/apps/$1/src" "$repo/apps/$1/package"
+    printf '[package]\nname = "%s"\nversion = "0.1.0"\n' "$1" >"$repo/apps/$1/Cargo.toml"
+    echo 'fn main() {}' >"$repo/apps/$1/src/main.rs"
+    [ -z "$2" ] || echo "$2" >"$repo/apps/$1/package/app.json"
+}
+program() { # program NAME: the stand-in for the unit's build and the host's
+    mkdir -p "$repo/build" "$repo/target/debug"
+    for file in "$repo/build/$1-armv7" "$repo/target/debug/$1"; do
+        printf '#!/bin/sh\n%s\n' "trap 'exit 0' TERM; while :; do sleep 0.1; done" >"$file"
+        chmod 755 "$file"
+    done
+}
+commit() { # commit MESSAGE
+    git -C "$repo" add -A apps && git -C "$repo" -c user.name=t -c user.email=t@t commit -qm "$1"
+}
+change() { # change ID: commits a change to the app's code
+    echo "// $NEST_BUILD" >>"$repo/apps/$1/src/main.rs"
+    commit "change $1"
+}
+runs=0
+publish() { # publish [ID...]: runs the script in the repository, notes its output and exit
+    runs=$((runs + 1))
+    out=$top/out/$runs
+    (cd "$repo" && sh "$script" "$@") >"$out" 2>&1
+    status=$?
+}
+entry() { # entry ID CHANNEL: the published version
+    "$nest_app" catalog --trust "$NEST_TRUST" --folder "$NEST_PUBLISH_FOLDER" 2>/dev/null |
+        awk -F '\t' -v id="$1" -v channel="$2" '$1 == id && $3 == channel { print $4 }'
+}
+serial() {
+    "$nest_app" catalog --trust "$NEST_TRUST" --folder "$NEST_PUBLISH_FOLDER" 2>/dev/null | sed -n 's/^serial //p'
+}
+said() { # said LINE: the last run's output has the line
+    grep -qxF -- "$1" "$out"
+}
+
+mkdir -p "$repo"
+git -C "$repo" init -q -b main
+printf 'build/\ntarget/\n' >"$repo/.gitignore"
+git -C "$repo" add .gitignore
+app one '{ "id": "one", "name": "One", "version": "0.1.0", "exec": "bin/one" }'
+app two '{ "id": "two", "name": "Two", "version": "0.2.0", "exec": "bin/two", "channel": "stable",
+  "ci": { "start_check": false } }'
+app odd '{ "id": "odd", "name": "Odd", "version": "0.1.0", "exec": "lib/odd" }'
+app empty ''
+program one
+program two
+commit apps
+
+first_run_publishes_every_app_that_fits() {
+    GITHUB_STEP_SUMMARY=$top/summary NEST_BUILD=1 publish
+    is "first run exits 0" "$status" 0
+    is "one is a beta" "$(entry one beta)" 0.1.0.1
+    is "one is no stable" "$(entry one stable)" ""
+    is "two is a beta" "$(entry two beta)" 0.2.0.1
+    is "two is a stable" "$(entry two stable)" 0.2.0
+    ok "the summary says one was published" said "one: published 0.1.0.1 beta"
+    ok "the summary says two was published" said "two: published 0.2.0.1 beta, 0.2.0 stable"
+    ok "the summary goes to the step summary" grep -qF "two: published 0.2.0.1 beta, 0.2.0 stable" "$top/summary"
+}
+
+an_app_that_does_not_fit_is_skipped() {
+    is "odd is not published" "$(entry odd beta)" ""
+    ok "odd is skipped" grep -q '^odd: skipped (.*exec' "$out"
+    ok "empty is skipped" grep -q '^empty: skipped (' "$out"
+}
+
+an_unchanged_app_is_not_published_again() {
+    before=$(serial)
+    NEST_BUILD=2 publish
+    is "an unchanged run exits 0" "$status" 0
+    ok "one is unchanged" said "one: unchanged"
+    ok "two is unchanged" said "two: unchanged"
+    is "the catalog is untouched" "$(serial)" "$before"
+}
+
+a_change_publishes_a_new_beta() {
+    NEST_BUILD=3 change one
+    NEST_BUILD=3 publish
+    is "a run with a change exits 0" "$status" 0
+    is "one is the new beta" "$(entry one beta)" 0.1.0.3
+    ok "two is still unchanged" said "two: unchanged"
+    is "two's beta stays" "$(entry two beta)" 0.2.0.1
+}
+
+a_failed_run_is_caught_up_by_the_next() {
+    NEST_BUILD=4 change one
+    NEST_BUILD=4 NEST_APP=$top/bin/failing-nest-app publish
+    is "a failed publish exits 1" "$status" 1
+    ok "the summary says one failed" grep -q '^one: failed (' "$out"
+    is "one's beta stays" "$(entry one beta)" 0.1.0.3
+    NEST_BUILD=5 publish
+    is "the next run exits 0" "$status" 0
+    is "the next run publishes one" "$(entry one beta)" 0.1.0.5
+}
+
+named_apps_are_published_unchanged_or_not() {
+    NEST_BUILD=6 publish one
+    is "a named run exits 0" "$status" 0
+    is "one is published again" "$(entry one beta)" 0.1.0.6
+    no "two is not looked at" grep -q '^two:' "$out"
+}
+
+the_key_is_never_written_or_printed() {
+    no "no output holds the key" grep -rqF -- "$NEST_SIGNING_KEY" "$top/out"
+    no "no file holds the key" grep -rqF --exclude-dir=key -- "$NEST_SIGNING_KEY" "$top"
+    is "the temporary folder is left empty" "$(find "$TMPDIR" -mindepth 1 | wc -l | tr -d ' ')" 0
+}
+
+first_run_publishes_every_app_that_fits
+an_app_that_does_not_fit_is_skipped
+an_unchanged_app_is_not_published_again
+a_change_publishes_a_new_beta
+a_failed_run_is_caught_up_by_the_next
+named_apps_are_published_unchanged_or_not
+the_key_is_never_written_or_printed
+done_testing
