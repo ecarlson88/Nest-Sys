@@ -129,6 +129,23 @@ impl Version {
         }
         Ok(Version { numbers, text: text.to_string() })
     }
+
+    /// How many numbers the text has.
+    pub fn numbers_written(&self) -> usize {
+        self.text.split('.').count()
+    }
+
+    /// This version with a build number as its fourth number, written out
+    /// to three numbers first (`1.2` with 417 is `1.2.0.417`), so it sorts
+    /// below every later three-number version; refused if it already has
+    /// four.
+    pub fn with_build(&self, build: u32) -> Result<Version> {
+        if self.numbers_written() == 4 {
+            return err(format!("version {self} already has 4 numbers, so it has no room for a build number"));
+        }
+        let [a, b, c, _] = self.numbers;
+        Version::parse(&format!("{a}.{b}.{c}.{build}"))
+    }
 }
 
 impl fmt::Display for Version {
@@ -173,6 +190,31 @@ impl Kind {
     }
 }
 
+/// Which catalog list a package is published to: `beta` for builds of
+/// what is on `main`, `stable` for versions someone chose to release.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Channel {
+    Beta,
+    Stable,
+}
+
+impl Channel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Channel::Beta => "beta",
+            Channel::Stable => "stable",
+        }
+    }
+
+    pub fn parse(text: &str) -> Result<Channel> {
+        match text {
+            "beta" => Ok(Channel::Beta),
+            "stable" => Ok(Channel::Stable),
+            other => err(format!("{APP_JSON}: channel {other:?} is neither \"beta\" nor \"stable\"")),
+        }
+    }
+}
+
 /// Where a package was built from: a branch and a commit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Source {
@@ -212,6 +254,8 @@ pub struct AppMeta {
     pub min_launcher: Option<Version>,
     /// Where it was built from, as `nest-app pack` records it.
     pub source: Option<Source>,
+    /// `beta` if left out.
+    pub channel: Channel,
 }
 
 /// Whether `exec` is a relative path inside `bin/`, with no empty, `.` or
@@ -264,6 +308,11 @@ impl AppMeta {
                     .map_or_else(|| err(format!("{APP_JSON}: source needs a branch and a commit")), Ok)?,
             ),
         };
+        let channel = match value.get("channel") {
+            None => Channel::Beta,
+            Some(Value::String(text)) => Channel::parse(text)?,
+            Some(other) => return err(format!("{APP_JSON}: channel {other} is neither \"beta\" nor \"stable\"")),
+        };
         Ok(AppMeta {
             id,
             name,
@@ -275,6 +324,7 @@ impl AppMeta {
             summary: field("summary").filter(|summary| !summary.is_empty()).map(str::to_string),
             min_launcher,
             source,
+            channel,
         })
     }
 
@@ -292,6 +342,34 @@ pub fn launcher_version() -> Version {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_build_number_is_a_fourth_number() {
+        let v = Version::parse("0.2.0").unwrap().with_build(417).unwrap();
+        assert_eq!(v.to_string(), "0.2.0.417");
+        assert!(v > Version::parse("0.2.0").unwrap());
+        assert!(v < Version::parse("0.2.1").unwrap());
+        assert!(Version::parse("0.2.0.1").unwrap().with_build(2).is_err());
+    }
+
+    #[test]
+    fn a_build_number_goes_after_three_numbers_however_many_are_written() {
+        let built = |text: &str| Version::parse(text).unwrap().with_build(417).unwrap().to_string();
+        assert_eq!(built("1"), "1.0.0.417");
+        assert_eq!(built("1.2"), "1.2.0.417");
+        let beta = Version::parse("1.2").unwrap().with_build(417).unwrap();
+        assert!(beta < Version::parse("1.2.1").unwrap().with_build(418).unwrap());
+        assert!(beta < Version::parse("1.2.1").unwrap());
+    }
+
+    #[test]
+    fn the_channel_is_beta_unless_app_json_says_stable() {
+        let meta =
+            |extra: &str| AppMeta::parse(format!(r#"{{"id":"a","version":"1","exec":"bin/a"{extra}}}"#).as_bytes());
+        assert_eq!(meta("").unwrap().channel, Channel::Beta);
+        assert_eq!(meta(r#","channel":"stable""#).unwrap().channel, Channel::Stable);
+        assert!(meta(r#","channel":"nightly""#).is_err());
+    }
 
     #[test]
     fn ids_are_lower_case_letters_digits_and_dashes() {

@@ -34,7 +34,8 @@
 //!
 //! `--trust` (repeatable) adds the public key in the file to the built-in
 //! trusted keys for that call only. `catalog` fetches the published catalog
-//! (the kept one if that fails) and shows what each app's state is here;
+//! (the kept one if that fails) and prints each entry's id, channel,
+//! version, the version installed here (or `-`) and what that entry offers;
 //! `get` installs an app from it, as Get apps does.
 //!
 //! Not yet here (tools/launcher/PLAN.md, phase 4): keeping the unit awake,
@@ -179,7 +180,7 @@ mod shell {
                         Offer::NotHere => "not for this unit".to_owned(),
                     };
                     let have = have.map_or_else(|| "-".to_owned(), ToString::to_string);
-                    println!("{}\t{}\t{have}\t{offer}", entry.id, entry.version);
+                    println!("{}\t{}\t{}\t{have}\t{offer}", entry.id, entry.channel.as_str(), entry.version);
                 }
                 for why in &catalog.skipped {
                     println!("skipped: {why}");
@@ -191,7 +192,8 @@ mod shell {
                 let catalog =
                     getapps::refresh(&Https, &paths, &trusted, SystemTime::now()).map_err(|e| e.to_string())?;
                 let id = &o.positional[0];
-                let entry = catalog.entry(id).ok_or(format!("{id} is not in the catalog"))?;
+                // Asked for by name, so the newest of stable and beta.
+                let entry = catalog.offered(id, true).ok_or(format!("{id} is not in the catalog"))?;
                 let installed =
                     getapps::get(&Https, &paths, &o.layout, entry, &trusted, &mut |_| {}).map_err(|e| e.to_string())?;
                 let was = installed.previous.map(|old| format!(" (was {old})")).unwrap_or_default();

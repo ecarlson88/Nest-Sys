@@ -48,9 +48,11 @@ jobs:
             echo "::error title=cargo test failed::${msg:-see the log}"
             exit 1
           fi
-      # The install and package scripts' tests; init.sh runs on a unit.
+      # The install, package and publish scripts' tests (publish.sh runs
+      # nest-app); init.sh runs on a unit.
+      - run: cargo build --locked -p launcher --bin nest-app
       - run: |
-          for t in host app edits; do
+          for t in host app edits start publish; do
             dash crates/launcher/tests/boot/$t.sh
           done
       # The website's scripts: the Spotify sign-in relay.

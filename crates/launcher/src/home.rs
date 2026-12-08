@@ -44,10 +44,11 @@ pub enum Row {
     Brightness,
     ScreenOff,
     TimeZone,
+    Beta,
     Back,
 }
 
-pub const ROWS: [Row; 4] = [Row::Brightness, Row::ScreenOff, Row::TimeZone, Row::Back];
+pub const ROWS: [Row; 5] = [Row::Brightness, Row::ScreenOff, Row::TimeZone, Row::Beta, Row::Back];
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Mode {
@@ -119,10 +120,11 @@ pub struct Home {
 impl Home {
     pub fn new(catalog: Catalog, state: State, now_ms: u64) -> Home {
         let focus = state.last.as_deref().and_then(|id| catalog.index_of(id)).unwrap_or(0);
+        let shelf = Shelf { beta: state.beta, ..Shelf::default() };
         Home {
             catalog,
             state,
-            shelf: Shelf::default(),
+            shelf,
             focus,
             mode: Mode::List,
             info: Vec::new(),
@@ -435,6 +437,15 @@ impl Home {
                 self.save |= moved;
                 moved
             }
+            Row::Beta => {
+                // Right is On, left is Off.
+                let to = steps > 0;
+                let moved = to != self.state.beta;
+                self.state.beta = to;
+                self.shelf.beta = to;
+                self.save |= moved;
+                moved
+            }
             Row::Back => false,
         }
     }
@@ -602,8 +613,8 @@ mod tests {
         assert_eq!(h.state.screen_off, ScreenOff::Never);
         assert!(h.take_save());
         h.handle(Event::Click, 0);
-        h.handle(turn(2), 0);
-        assert_eq!(h.mode, Mode::Settings { row: 3, editing: false });
+        h.handle(turn(3), 0);
+        assert_eq!(h.mode, Mode::Settings { row: 4, editing: false });
         h.handle(Event::Click, 0);
         assert_eq!((h.mode.clone(), h.focused()), (Mode::List, Entry::Settings));
     }
@@ -626,6 +637,26 @@ mod tests {
         assert_eq!(h.take_sounds().last(), Some(&Sound::End), "stops at the end");
         h.handle(turn(-100), 0);
         assert_eq!(h.state.tz, None, "Automatic clears it");
+    }
+
+    #[test]
+    fn beta_row_turns_beta_apps_on_and_off() {
+        let mut h = home(State::default());
+        assert!(!h.shelf.beta);
+        h.mode = Mode::Settings { row: 3, editing: false };
+        h.handle(Event::Click, 0);
+        assert_eq!(h.mode, Mode::Settings { row: 3, editing: true });
+        h.handle(turn(-1), 0);
+        assert_eq!(h.take_sounds().last(), Some(&Sound::End), "already off");
+        h.handle(turn(1), 0);
+        assert!(h.state.beta && h.shelf.beta);
+        assert!(h.take_save());
+        h.handle(turn(3), 0);
+        assert_eq!(h.take_sounds().last(), Some(&Sound::End), "already on");
+        h.handle(turn(-2), 0);
+        assert!(!h.state.beta && !h.shelf.beta);
+        let h = home(State { beta: true, ..State::default() });
+        assert!(h.shelf.beta, "from the saved state");
     }
 
     #[test]
@@ -707,11 +738,11 @@ mod tests {
     /// A catalog with `avc` 2.0 and `timer` 1.0, and `avc` 1.0 installed.
     fn with_catalog() -> Home {
         let entry = |id: &str, version: &str| {
-            serde_json::json!({ "id": id, "name": id.to_uppercase(), "version": version, "size": 10,
+            serde_json::json!({ "id": id, "channel": "stable", "name": id.to_uppercase(), "version": version, "size": 10,
                 "url": format!("https://x.test/{id}.nestapp"), "sha256": "0".repeat(64) })
         };
         let json =
-            serde_json::json!({ "format": 1, "serial": 1, "apps": [entry("avc", "2.0"), entry("timer", "1.0")] });
+            serde_json::json!({ "format": 2, "serial": 1, "apps": [entry("avc", "2.0"), entry("timer", "1.0")] });
         let mut avc = app("avc", None);
         avc.version = Some("1.0".into());
         let mut h = Home::new(Catalog { apps: vec![avc], skipped: vec![] }, State::default(), 0);

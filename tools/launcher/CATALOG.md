@@ -9,8 +9,11 @@ Built so far: the `app.json` fields, the catalog format
 `unpublish` and `catalog`; the unit fetching, keeping and installing
 (`getapps.rs`, `nest-launcher catalog` and `get`); the Get apps page and
 the update marks (`shelf.rs`), tried in the simulator
-(`launcher-sim --catalog`, fed by `nest-app publish --folder`). Not yet:
-the launcher updating itself, and trying any of it on a unit.
+(`launcher-sim --catalog`, fed by `nest-app publish --folder`); and
+publishing from `main` ([AUTOPUBLISH.md](AUTOPUBLISH.md)): stable and beta
+channels with the Beta apps setting, and the `publish` workflow, which
+publishes every changed app after `ci` passes. Not yet: the launcher
+updating itself, and trying any of it on a unit.
 
 ## Why
 
@@ -91,12 +94,16 @@ published one), raises `serial`, signs, and uploads the package, then the
 catalog, then its signature, with `gh release upload --clobber` to the
 release `apps` of `ecarlson88/Nest-Sys` (_call_: `gh` must be installed and
 logged in; the tag is made on the first publish and never moves). Old
-packages stay among the release's files until removed by hand.
+packages stay among the release's files until removed by hand, or for a
+beta, by `nest-app prune`.
 
 `pack` records where it was built: `"source": {"branch": ..., "commit":
 ...}` in `app.json`, from git, and refuses to pack from a working tree with
 uncommitted changes unless given `--dirty` (_call_). The launcher is packed
 the same way, from `build/nest-launcher-armv7`, with `"kind": "launcher"`.
+`nest-app publish` without `--channel` publishes to the beta channel, a
+launcher included: units with Beta apps off see a launcher, or any app
+published by hand, only when it is published with `--channel stable`.
 
 ### The catalog
 
@@ -108,12 +115,13 @@ at most.
 
 ```json
 {
-  "format": 1,
+  "format": 2,
   "serial": 42,
   "apps": [
     {
       "id": "qsys",
       "kind": "app",
+      "channel": "stable",
       "name": "Q-SYS",
       "version": "1.3.0",
       "summary": "...",
@@ -128,6 +136,10 @@ at most.
 }
 ```
 
+- One entry per app and `channel`: `"stable"` (a version of at most 3
+  numbers) or `"beta"` (up to 4, the last the build). An entry without a
+  `channel` is refused, as is a second one of the same id and channel. A
+  format 1 launcher refuses a format 2 catalog whole.
 - `catalog.sig`: Ed25519 over `catalog.json`'s bytes, base64, checked with
   `verify_strict` against the launcher's trusted keys, as manifests are.
 - `serial` rises with every publish. The unit keeps the highest it has

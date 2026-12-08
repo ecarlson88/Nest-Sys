@@ -6,7 +6,7 @@
 use crate::catalog::{App, Catalog};
 use crate::getapps::{self, Offer, Report};
 use crate::package::published::{Entry, Published};
-use crate::package::{Kind, Version, LAUNCHER_VERSION};
+use crate::package::{Channel, Kind, Version, LAUNCHER_VERSION};
 
 /// How soon after the launcher starts the first fetch is made.
 pub const FIRST_FETCH_MS: u64 = 60_000;
@@ -57,6 +57,8 @@ pub struct Row {
     pub can: Can,
     /// The catalog's entry, for an install or update.
     pub entry: Option<Entry>,
+    /// The entry is a beta.
+    pub beta: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -72,6 +74,8 @@ pub struct Shelf {
     pub job: Option<Job>,
     /// How the last job ended, by its id: what was done, or why not.
     pub said: Option<(String, Result<String, String>)>,
+    /// Betas are offered too (the Beta apps setting).
+    pub beta: bool,
 }
 
 /// `text` with control characters as spaces, cut to `max` characters.
@@ -92,8 +96,10 @@ impl Shelf {
         self.published.iter().flat_map(|p| p.apps.iter()).filter(|e| e.for_this_device())
     }
 
-    fn app_entry(&self, id: &str) -> Option<&Entry> {
-        self.entries().find(|e| e.kind == Kind::App && e.id.as_str() == id)
+    /// What the catalog offers of app `id`: its stable entry, or with
+    /// [`Shelf::beta`] the newer of its stable and beta.
+    pub fn app_entry(&self, id: &str) -> Option<&Entry> {
+        self.published.as_ref()?.offered(id, self.beta).filter(|e| e.kind == Kind::App)
     }
 
     /// Whether the catalog has a newer version of `app` that this launcher
@@ -128,6 +134,7 @@ impl Shelf {
                 available: Some(entry.version.to_string()),
                 can,
                 entry: None,
+                beta: entry.channel == Channel::Beta,
             });
         }
         for app in &catalog.apps {
@@ -147,11 +154,19 @@ impl Shelf {
                 available: entry.map(|e| e.version.to_string()),
                 can,
                 entry: entry.cloned(),
+                beta: entry.is_some_and(|e| e.channel == Channel::Beta),
             });
         }
-        let mut more: Vec<Row> = self
+        let mut ids: Vec<&str> = self
             .entries()
             .filter(|e| e.kind == Kind::App && catalog.index_of(e.id.as_str()).is_none())
+            .map(|e| e.id.as_str())
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let mut more: Vec<Row> = ids
+            .into_iter()
+            .filter_map(|id| self.app_entry(id))
             .map(|e| Row {
                 id: e.id.to_string(),
                 name: shown(&e.name, MAX_NAME),
@@ -164,6 +179,7 @@ impl Shelf {
                     _ => Can::Nothing,
                 },
                 entry: Some(e.clone()),
+                beta: e.channel == Channel::Beta,
             })
             .collect();
         more.sort_by_key(|row| row.name.to_lowercase());
@@ -244,15 +260,33 @@ mod tests {
 
     const HASH: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
-    fn entry(id: &str, version: &str) -> serde_json::Value {
+    fn entry_on(id: &str, version: &str, channel: &str) -> serde_json::Value {
         let kind = if id == "launcher" { "launcher" } else { "app" };
-        serde_json::json!({ "id": id, "kind": kind, "name": id.to_uppercase(), "version": version,
-            "url": format!("https://x.test/{id}.nestapp"), "sha256": HASH, "size": 10 })
+        serde_json::json!({ "id": id, "kind": kind, "channel": channel, "name": id.to_uppercase(), "version": version,
+            "url": format!("https://x.test/{id}-{version}.nestapp"), "sha256": HASH, "size": 10 })
+    }
+
+    fn entry(id: &str, version: &str) -> serde_json::Value {
+        entry_on(id, version, "stable")
+    }
+
+    fn shelf_with(entries: Vec<serde_json::Value>, beta: bool) -> Shelf {
+        let json = serde_json::json!({ "format": 2, "serial": 1, "apps": entries });
+        Shelf { published: Some(Published::parse(json.to_string().as_bytes()).unwrap()), beta, ..Shelf::default() }
     }
 
     fn shelf(entries: Vec<serde_json::Value>) -> Shelf {
-        let json = serde_json::json!({ "format": 1, "serial": 1, "apps": entries });
-        Shelf { published: Some(Published::parse(json.to_string().as_bytes()).unwrap()), ..Shelf::default() }
+        shelf_with(entries, false)
+    }
+
+    /// `hello` stable 0.2.0 and beta 0.2.0.417, and `fresh` beta-only 0.1.0.9.
+    fn catalog_both() -> Vec<serde_json::Value> {
+        vec![entry("hello", "0.2.0"), entry_on("hello", "0.2.0.417", "beta"), entry_on("fresh", "0.1.0.9", "beta")]
+    }
+
+    /// The apps installed, by id and version.
+    fn installed(apps: &[(&str, &str)]) -> Catalog {
+        Catalog { apps: apps.iter().map(|(id, version)| app(id, Some(version))).collect(), skipped: vec![] }
     }
 
     fn app(id: &str, version: Option<&str>) -> App {
@@ -304,6 +338,50 @@ mod tests {
         assert!(rows[1].entry.is_none() && rows[2].entry.is_some());
         assert_eq!(s.updates(&catalog), 1);
         assert!(s.has_update(&catalog.apps[1]) && !s.has_update(&catalog.apps[2]));
+    }
+
+    #[test]
+    fn beta_off_never_offers_a_beta() {
+        let s = shelf_with(catalog_both(), false);
+        let rows = s.rows(&installed(&[]));
+        assert_eq!(
+            rows.iter().map(|r| (r.id.as_str(), r.available.as_deref())).collect::<Vec<_>>(),
+            [("hello", Some("0.2.0"))]
+        );
+        assert!(!rows[0].beta);
+    }
+
+    #[test]
+    fn beta_on_offers_the_newer_of_the_two() {
+        let s = shelf_with(catalog_both(), true);
+        let rows = s.rows(&installed(&[]));
+        let hello = rows.iter().find(|r| r.id == "hello").unwrap();
+        assert_eq!((hello.available.as_deref(), hello.beta), (Some("0.2.0.417"), true));
+        assert!(rows.iter().any(|r| r.id == "fresh"));
+        assert_eq!(rows.len(), 2, "one row per app");
+    }
+
+    #[test]
+    fn turning_beta_off_never_offers_a_downgrade() {
+        let s = shelf_with(catalog_both(), false);
+        let catalog = installed(&[("hello", "0.2.0.417")]);
+        assert!(!s.has_update(&catalog.apps[0]));
+        // Offer::Current, as today, is a row with Remove only.
+        assert_eq!(s.rows(&catalog)[0].can, Can::Remove);
+    }
+
+    #[test]
+    fn an_installed_beta_only_app_with_beta_off_can_be_removed() {
+        let s = shelf_with(catalog_both(), false);
+        let rows = s.rows(&installed(&[("fresh", "0.1.0.9")]));
+        assert_eq!(rows.iter().find(|r| r.id == "fresh").unwrap().can, Can::Remove);
+    }
+
+    #[test]
+    fn update_marks_follow_the_setting() {
+        let catalog = installed(&[("hello", "0.2.0")]);
+        assert_eq!(shelf_with(catalog_both(), false).updates(&catalog), 0);
+        assert_eq!(shelf_with(catalog_both(), true).updates(&catalog), 1);
     }
 
     #[test]

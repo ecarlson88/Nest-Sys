@@ -6,7 +6,14 @@
 # compiler for the target in CC_armv7_unknown_linux_musleabihf.
 #
 #     sh crates/launcher/build-unit.sh
+#
+# With a package and a program, builds that app instead, into
+# build/PROGRAM-armv7:
+#
+#     sh crates/launcher/build-unit.sh timer timer
 set -eu
+package=${1:-launcher}
+program=${2:-nest-launcher}
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$root"
 target=armv7-unknown-linux-musleabihf
@@ -18,7 +25,7 @@ else
     export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER=rust-lld
     export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_RUSTFLAGS="-Clinker-flavor=ld.lld -Clink-self-contained=yes"
 fi
-cargo $build --locked -p launcher --bin nest-launcher --profile thermostat --target "$target" --target-dir "$target_dir"
+cargo $build --locked -p "$package" --bin "$program" --profile thermostat --target "$target" --target-dir "$target_dir"
 mkdir -p build
-cp "$target_dir/$target/thermostat/nest-launcher" build/nest-launcher-armv7
-echo "build/nest-launcher-armv7"
+cp "$target_dir/$target/thermostat/$program" "build/$program-armv7"
+echo "build/$program-armv7"
