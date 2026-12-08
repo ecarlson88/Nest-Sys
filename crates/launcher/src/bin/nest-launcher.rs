@@ -191,7 +191,8 @@ mod shell {
                 let catalog =
                     getapps::refresh(&Https, &paths, &trusted, SystemTime::now()).map_err(|e| e.to_string())?;
                 let id = &o.positional[0];
-                let entry = catalog.entry(id).ok_or(format!("{id} is not in the catalog"))?;
+                let entry =
+                    catalog.entry(id, launcher::package::Channel::Beta).ok_or(format!("{id} is not in the catalog"))?;
                 let installed =
                     getapps::get(&Https, &paths, &o.layout, entry, &trusted, &mut |_| {}).map_err(|e| e.to_string())?;
                 let was = installed.previous.map(|old| format!(" (was {old})")).unwrap_or_default();

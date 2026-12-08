@@ -428,6 +428,7 @@ mod tests {
 
     use super::*;
     use crate::package::pack::{pack, Input};
+    use crate::package::Channel;
 
     /// URLs and their bodies; records what was asked.
     #[derive(Default)]
@@ -486,7 +487,7 @@ mod tests {
     /// catalog serial `serial`.
     fn server(version: &str, serial: u64) -> (Fake, Published) {
         let bytes = package(version, Some(&key()));
-        let mut entry = Entry::for_published_package(&bytes, &key().verifying_key()).unwrap();
+        let mut entry = Entry::for_published_package(&bytes, &key().verifying_key(), Channel::Beta).unwrap();
         entry.url = format!("https://files.test/hello-{version}.nestapp");
         let mut catalog = Published { serial: serial - 1, ..Published::default() };
         catalog.put(entry.clone()).unwrap();

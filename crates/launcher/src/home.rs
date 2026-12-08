@@ -707,11 +707,11 @@ mod tests {
     /// A catalog with `avc` 2.0 and `timer` 1.0, and `avc` 1.0 installed.
     fn with_catalog() -> Home {
         let entry = |id: &str, version: &str| {
-            serde_json::json!({ "id": id, "name": id.to_uppercase(), "version": version, "size": 10,
+            serde_json::json!({ "id": id, "channel": "beta", "name": id.to_uppercase(), "version": version, "size": 10,
                 "url": format!("https://x.test/{id}.nestapp"), "sha256": "0".repeat(64) })
         };
         let json =
-            serde_json::json!({ "format": 1, "serial": 1, "apps": [entry("avc", "2.0"), entry("timer", "1.0")] });
+            serde_json::json!({ "format": 2, "serial": 1, "apps": [entry("avc", "2.0"), entry("timer", "1.0")] });
         let mut avc = app("avc", None);
         avc.version = Some("1.0".into());
         let mut h = Home::new(Catalog { apps: vec![avc], skipped: vec![] }, State::default(), 0);

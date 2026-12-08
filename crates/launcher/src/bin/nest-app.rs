@@ -41,6 +41,7 @@ use ed25519_dalek::SigningKey;
 use launcher::package::pack::{pack_from, Input};
 use launcher::package::published::{Entry, Published, CATALOG, CATALOG_SIG, RELEASE, REPOSITORY};
 use launcher::package::read::{self, Signatures};
+use launcher::package::Channel;
 use launcher::package::{keys, Id, Source};
 
 /// The launcher on the unit.
@@ -395,7 +396,8 @@ fn publish_command(args: Vec<String>) -> Result<(), String> {
         return Err(usage());
     };
     let bytes = std::fs::read(&file).map_err(|e| format!("{file}: {e}"))?;
-    let entry = Entry::for_published_package(&bytes, &key.verifying_key()).map_err(|e| format!("{file}: {e}"))?;
+    let entry = Entry::for_published_package(&bytes, &key.verifying_key(), Channel::Beta)
+        .map_err(|e| format!("{file}: {e}"))?;
     let scratch = tempfile::tempdir().map_err(|e| format!("no temporary folder: {e}"))?;
     let (catalog, exists) = published_now(&release, scratch.path(), &[key.verifying_key()])?;
     let mut catalog = whole(catalog.unwrap_or_default())?;
@@ -419,9 +421,14 @@ fn unpublish_command(args: Vec<String>) -> Result<(), String> {
     let scratch = tempfile::tempdir().map_err(|e| format!("no temporary folder: {e}"))?;
     let (catalog, _) = published_now(&release, scratch.path(), &[key.verifying_key()])?;
     let mut catalog = whole(catalog.ok_or("nothing is published")?)?;
-    catalog.take(&id).map_err(|e| e.to_string())?;
+    let taken = catalog.take(&id, None).map_err(|e| e.to_string())?;
     upload(&release, scratch.path(), &catalog, &key, None)?;
-    println!("unpublished {id}, catalog serial {} (its package stays among the release's files)", catalog.serial);
+    println!(
+        "unpublished {id} ({} entr{}), catalog serial {} (its packages stay among the release's files)",
+        taken.len(),
+        if taken.len() == 1 { "y" } else { "ies" },
+        catalog.serial
+    );
     Ok(())
 }
 
@@ -430,7 +437,14 @@ fn catalog_lines(catalog: &Published) -> Vec<String> {
     let mut lines = vec![format!("serial {}", catalog.serial)];
     for entry in &catalog.apps {
         let source = entry.source.as_ref().map(|s| format!("{} {}", s.branch, s.commit)).unwrap_or_default();
-        lines.push(format!("{}\t{}\t{}\t{}\t{source}", entry.id, entry.kind.as_str(), entry.version, entry.size));
+        lines.push(format!(
+            "{}\t{}\t{}\t{}\t{}\t{source}",
+            entry.id,
+            entry.kind.as_str(),
+            entry.channel.as_str(),
+            entry.version,
+            entry.size
+        ));
     }
     lines.extend(catalog.skipped.iter().map(|why| format!("skipped: {why}")));
     lines
@@ -521,14 +535,14 @@ mod tests {
     #[test]
     fn the_catalog_prints_one_line_per_entry() {
         let mut catalog = Published::parse(
-            br#"{"format":1,"serial":7,"apps":[{"id":"hello","version":"1.2","size":10,
+            br#"{"format":2,"serial":7,"apps":[{"id":"hello","channel":"beta","version":"1.2","size":10,
                 "url":"https://example.com/hello-1.2.nestapp",
                 "sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
                 "source":{"branch":"main","commit":"abc"}}]}"#,
         )
         .unwrap();
         catalog.skipped.push("bad: no id".into());
-        assert_eq!(catalog_lines(&catalog), ["serial 7", "hello\tapp\t1.2\t10\tmain abc", "skipped: bad: no id"]);
+        assert_eq!(catalog_lines(&catalog), ["serial 7", "hello\tapp\tbeta\t1.2\t10\tmain abc", "skipped: bad: no id"]);
     }
 
     #[test]

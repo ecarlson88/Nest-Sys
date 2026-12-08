@@ -108,12 +108,13 @@ at most.
 
 ```json
 {
-  "format": 1,
+  "format": 2,
   "serial": 42,
   "apps": [
     {
       "id": "qsys",
       "kind": "app",
+      "channel": "stable",
       "name": "Q-SYS",
       "version": "1.3.0",
       "summary": "...",
@@ -128,6 +129,10 @@ at most.
 }
 ```
 
+- One entry per app and `channel`: `"stable"` (a version of at most 3
+  numbers) or `"beta"` (up to 4, the last the build). An entry without a
+  `channel` is refused, as is a second one of the same id and channel. A
+  format 1 launcher refuses a format 2 catalog whole.
 - `catalog.sig`: Ed25519 over `catalog.json`'s bytes, base64, checked with
   `verify_strict` against the launcher's trusted keys, as manifests are.
 - `serial` rises with every publish. The unit keeps the highest it has

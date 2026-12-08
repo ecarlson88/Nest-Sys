@@ -462,10 +462,10 @@ mod tests {
         use crate::shelf::Job;
         let mut h = home();
         h.catalog.apps[0].version = Some("1.0".into());
-        let json = serde_json::json!({ "format": 1, "serial": 1, "apps": [
-            { "id": "qsys", "name": "Q-SYS", "version": "2.0", "size": 10, "summary": "Control a Q-SYS design",
+        let json = serde_json::json!({ "format": 2, "serial": 1, "apps": [
+            { "id": "qsys", "channel": "beta", "name": "Q-SYS", "version": "2.0", "size": 10, "summary": "Control a Q-SYS design",
               "url": "https://x.test/qsys.nestapp", "sha256": "0".repeat(64) },
-            { "id": "timer", "name": "Timer", "version": "1.0", "size": 10,
+            { "id": "timer", "channel": "beta", "name": "Timer", "version": "1.0", "size": 10,
               "url": "https://x.test/timer.nestapp", "sha256": "0".repeat(64) } ] });
         h.shelf.published = Some(Published::parse(json.to_string().as_bytes()).unwrap());
         let mut canvas = Canvas::new(FACE);

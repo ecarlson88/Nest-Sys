@@ -246,12 +246,12 @@ mod tests {
 
     fn entry(id: &str, version: &str) -> serde_json::Value {
         let kind = if id == "launcher" { "launcher" } else { "app" };
-        serde_json::json!({ "id": id, "kind": kind, "name": id.to_uppercase(), "version": version,
+        serde_json::json!({ "id": id, "kind": kind, "channel": "beta", "name": id.to_uppercase(), "version": version,
             "url": format!("https://x.test/{id}.nestapp"), "sha256": HASH, "size": 10 })
     }
 
     fn shelf(entries: Vec<serde_json::Value>) -> Shelf {
-        let json = serde_json::json!({ "format": 1, "serial": 1, "apps": entries });
+        let json = serde_json::json!({ "format": 2, "serial": 1, "apps": entries });
         Shelf { published: Some(Published::parse(json.to_string().as_bytes()).unwrap()), ..Shelf::default() }
     }
 
