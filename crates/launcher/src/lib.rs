@@ -12,6 +12,7 @@
 pub mod catalog;
 pub mod getapps;
 pub mod home;
+pub mod keyboard;
 pub mod package;
 pub mod render;
 #[cfg(unix)]
