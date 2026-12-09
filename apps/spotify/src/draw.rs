@@ -4,6 +4,7 @@
 
 use crate::app::{App, Control, Screen};
 use crate::qr::Qr;
+use crate::settings::Controls;
 use nest_ui::canvas::{Canvas, Image, FACE};
 
 use crate::layout::{
@@ -54,6 +55,7 @@ pub struct Shown {
     /// Progress in whole seconds.
     second: Option<u64>,
     held: bool,
+    controls: Controls,
 }
 
 pub fn shown(app: &App, setup: Option<&SetupView>, now_ms: u64) -> Shown {
@@ -68,6 +70,7 @@ pub fn shown(app: &App, setup: Option<&SetupView>, now_ms: u64) -> Shown {
         art: app.art().is_some(),
         second: app.progress(now_ms).map(|(at, _)| at / 1000),
         held: app.held_ms.is_some(),
+        controls: app.controls(),
     }
 }
 
@@ -84,8 +87,7 @@ pub fn draw(app: &App, logo: Option<&Image>, setup: Option<&SetupView>, canvas: 
             setup_screen(canvas, logo, setup, "Sign in to Spotify again", "Sign in to Spotify again")
         }
         Screen::Menu { at } => {
-            let rows: Vec<String> = App::MENU.iter().map(|m| m.label().to_string()).collect();
-            look::drum(canvas, &rows, at as f32, mix(BG, GREEN, 0.25), FG);
+            look::drum(canvas, &app.menu_rows(), at as f32, mix(BG, GREEN, 0.25), FG);
         }
     }
     canvas.mask_round();

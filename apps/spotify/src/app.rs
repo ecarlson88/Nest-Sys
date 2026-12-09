@@ -6,6 +6,7 @@
 use crate::net::{Outcome, Problem, Reply, Request, Sent};
 use crate::player::Playback;
 use crate::poll::Poller;
+use crate::settings::Controls;
 use crate::volume::Throttle;
 use nest_ui::canvas::Image;
 use nest_ui::input::{Event, ListGear};
@@ -22,13 +23,18 @@ pub enum Control {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuItem {
     SignInAgain,
+    /// Switches between the full and the simple playing screen.
+    Controls,
     Back,
 }
 
 impl MenuItem {
-    pub fn label(self) -> &'static str {
+    /// The row's text; the Controls row says which layout is on.
+    pub fn label(self, controls: Controls) -> &'static str {
         match self {
             MenuItem::SignInAgain => "Sign in again",
+            MenuItem::Controls if controls == Controls::Simple => "Controls: Simple",
+            MenuItem::Controls => "Controls: Full",
             MenuItem::Back => "Back",
         }
     }
@@ -97,6 +103,9 @@ pub struct App {
     /// The menu, over `mode`, with the item at the middle.
     menu: Option<usize>,
     focus: Control,
+    /// Which playing screen is shown, and a change not yet saved.
+    controls: Controls,
+    save_controls: Option<Controls>,
     /// The playback shown, and when its reply came.
     current: Option<Playback>,
     received_ms: u64,
@@ -129,7 +138,7 @@ pub struct App {
 }
 
 impl App {
-    pub const MENU: [MenuItem; 2] = [MenuItem::SignInAgain, MenuItem::Back];
+    pub const MENU: [MenuItem; 3] = [MenuItem::SignInAgain, MenuItem::Controls, MenuItem::Back];
 
     pub fn new(signed_in: bool, screen_off_ms: Option<u64>, now_ms: u64) -> App {
         App {
@@ -143,6 +152,8 @@ impl App {
             mode: if signed_in { Mode::Controls } else { Mode::Setup },
             menu: None,
             focus: Control::PlayPause,
+            controls: Controls::Full,
+            save_controls: None,
             current: None,
             received_ms: now_ms,
             poller: Poller::default(),
@@ -160,6 +171,26 @@ impl App {
             stopped: false,
             touched_ms: now_ms,
         }
+    }
+
+    /// The app showing `controls` (the saved choice) to begin with.
+    pub fn with_controls(mut self, controls: Controls) -> App {
+        self.controls = controls;
+        self
+    }
+
+    pub fn controls(&self) -> Controls {
+        self.controls
+    }
+
+    /// The menu's rows as drawn.
+    pub fn menu_rows(&self) -> Vec<String> {
+        Self::MENU.iter().map(|m| m.label(self.controls).to_string()).collect()
+    }
+
+    /// The choice to save, once after each change.
+    pub fn take_controls_to_save(&mut self) -> Option<Controls> {
+        self.save_controls.take()
     }
 
     /// True while a setup screen is what the app is on: no sign-in yet, "Sign in
@@ -260,7 +291,7 @@ impl App {
     }
 
     /// The controls the ring steps through, in order.
-    fn controls(&self) -> Vec<Control> {
+    fn ring_controls(&self) -> Vec<Control> {
         let volume = self.current.as_ref().is_some_and(|p| p.device.supports_volume);
         [Control::Volume, Control::Previous, Control::PlayPause, Control::Next]
             .into_iter()
@@ -286,7 +317,7 @@ impl App {
             Screen::Playing { focus } => {
                 let steps = self.gear.feed(detents);
                 if steps != 0 {
-                    let controls = self.controls();
+                    let controls = self.ring_controls();
                     let at = controls.iter().position(|&c| c == focus).unwrap_or(0);
                     let to = self.step(at, steps, controls.len());
                     self.focus = controls[to];
@@ -346,12 +377,26 @@ impl App {
                 // Volume's Done did not poll while the ring turned: once now.
                 self.poller.soon();
             }
-            Screen::Menu { at } => {
-                self.menu = None;
-                if Self::MENU[at] == MenuItem::SignInAgain {
+            Screen::Menu { at } => match Self::MENU[at] {
+                MenuItem::SignInAgain => {
+                    self.menu = None;
                     self.mode = Mode::Setup;
                 }
-            }
+                MenuItem::Controls => {
+                    self.controls = match self.controls {
+                        Controls::Full => Controls::Simple,
+                        Controls::Simple => Controls::Full,
+                    };
+                    self.save_controls = Some(self.controls);
+                    // Volume mode belongs to the full layout.
+                    if self.mode == Mode::Volume {
+                        self.mode = Mode::Controls;
+                        self.focus = Control::PlayPause;
+                        self.throttle.clear();
+                    }
+                }
+                MenuItem::Back => self.menu = None,
+            },
             _ => {}
         }
     }
@@ -831,10 +876,29 @@ mod input_tests {
 
         let mut a = playing();
         hold(&mut a, 1_000);
-        turn(&mut a, 2, 2_000);
-        assert_eq!(a.screen(), Screen::Menu { at: 1 });
+        turn(&mut a, 4, 2_000);
+        assert_eq!(a.screen(), Screen::Menu { at: 2 }, "Back is the third row");
         click(&mut a, 2_100);
         assert_eq!(a.screen(), Screen::Playing { focus: Control::PlayPause });
+    }
+
+    #[test]
+    fn menu_controls_row_toggles_and_asks_to_save() {
+        let mut a = playing();
+        assert_eq!(a.controls(), Controls::Full);
+        hold(&mut a, 1_000);
+        turn(&mut a, 2, 2_000);
+        assert_eq!(a.screen(), Screen::Menu { at: 1 });
+        assert_eq!(a.menu_rows()[1], "Controls: Full");
+        click(&mut a, 2_100);
+        assert_eq!(a.screen(), Screen::Menu { at: 1 }, "the menu stays open");
+        assert_eq!(a.controls(), Controls::Simple);
+        assert_eq!(a.menu_rows()[1], "Controls: Simple");
+        assert_eq!(a.take_controls_to_save(), Some(Controls::Simple));
+        assert_eq!(a.take_controls_to_save(), None);
+        click(&mut a, 2_200);
+        assert_eq!(a.controls(), Controls::Full);
+        assert_eq!(a.take_controls_to_save(), Some(Controls::Full));
     }
 
     #[test]
