@@ -4,17 +4,28 @@
 use super::*;
 use crate::app::OverlayKind;
 use crate::layout::{
-    simple_row_width, SCRIM_ALPHA, SCRIM_FROM, SCRIM_TO, SIMPLE_ARTIST_SIZE, SIMPLE_ARTIST_Y, SIMPLE_ART_R,
-    SIMPLE_RING_R, SIMPLE_TRACK_SIZE, SIMPLE_TRACK_Y,
+    simple_row_width, SCRIM_ALPHA, SCRIM_FROM, SCRIM_TO, SIMPLE_ARTIST_RGB, SIMPLE_ARTIST_SIZE, SIMPLE_ARTIST_Y,
+    SIMPLE_ART_R, SIMPLE_RING_R, SIMPLE_TRACK_SIZE, SIMPLE_TRACK_Y,
 };
 use nest_ui::canvas::Fonts;
 
 /// The artist and track as they fit their rows.
 pub(super) fn text_rows(fonts: &Fonts, artists: &str, name: &str) -> (String, String) {
     (
-        fonts.fit(artists, SIMPLE_ARTIST_SIZE, Weight::Regular, simple_row_width(SIMPLE_ARTIST_Y, SIMPLE_ARTIST_SIZE)),
+        fonts.fit(artists, SIMPLE_ARTIST_SIZE, Weight::Bold, simple_row_width(SIMPLE_ARTIST_Y, SIMPLE_ARTIST_SIZE)),
         fonts.fit(name, SIMPLE_TRACK_SIZE, Weight::Bold, simple_row_width(SIMPLE_TRACK_Y, SIMPLE_TRACK_SIZE)),
     )
+}
+
+/// A bold row centred on `y`, with a thin dark halo so that it reads over
+/// whatever the cover has behind it.
+fn haloed(canvas: &mut Canvas, text: &str, y: f32, size: f32, width: f32, rgb: u32) {
+    for (dx, dy) in
+        [(-1.5, 0.0), (1.5, 0.0), (0.0, -1.5), (0.0, 1.5), (-1.1, -1.1), (1.1, -1.1), (-1.1, 1.1), (1.1, 1.1)]
+    {
+        canvas.text_centred(C + dx, y + dy, text, size, Weight::Bold, width, BG);
+    }
+    canvas.text_centred(C, y, text, size, Weight::Bold, width, rgb);
 }
 
 pub(super) fn draw(app: &App, canvas: &mut Canvas, now_ms: u64) {
@@ -38,8 +49,9 @@ pub(super) fn draw(app: &App, canvas: &mut Canvas, now_ms: u64) {
         let (artist, name) = text_rows(&canvas.fonts, &t.artists, &t.name);
         let aw = simple_row_width(SIMPLE_ARTIST_Y, SIMPLE_ARTIST_SIZE);
         let nw = simple_row_width(SIMPLE_TRACK_Y, SIMPLE_TRACK_SIZE);
-        canvas.text_centred(C, SIMPLE_ARTIST_Y, &artist, SIMPLE_ARTIST_SIZE, Weight::Regular, aw, DIM);
-        canvas.text_centred(C, SIMPLE_TRACK_Y, &name, SIMPLE_TRACK_SIZE, Weight::Bold, nw, FG);
+        let (y, size) = (SIMPLE_ARTIST_Y, SIMPLE_ARTIST_SIZE);
+        haloed(canvas, &artist, y, size, aw, SIMPLE_ARTIST_RGB);
+        haloed(canvas, &name, SIMPLE_TRACK_Y, SIMPLE_TRACK_SIZE, nw, FG);
     }
     let Some(overlay) = overlay else { return };
     let icon = mix(BG, FG, strength);
@@ -69,14 +81,14 @@ mod tests {
     }
 
     #[test]
-    fn art_is_340_across_with_the_ring_peeking() {
+    fn art_is_350_across_with_the_ring_peeking() {
         let c = render(&simple_app(20_000), None, 0);
-        let (x, y) = around_art(173.0, 18.0);
+        let (x, y) = around_art(178.0, 18.0);
         assert_eq!(c.get(x, y), GREEN, "the ring shows past the art at 10%");
-        let (x, y) = around_art(173.0, 180.0);
+        let (x, y) = around_art(178.0, 180.0);
         assert_eq!(c.get(x, y), BG, "and not where the track has not got to");
         assert_eq!(c.get(240, 100), 0xffffff, "the art reaches near the top");
-        assert_eq!(c.get(240 + 165, 240), 0xffffff, "and its sides");
+        assert_eq!(c.get(240 + 172, 240), 0xffffff, "and its sides");
     }
 
     #[test]
@@ -84,6 +96,16 @@ mod tests {
         let c = render(&simple_app(0), None, 0);
         let (high, low) = (brightness(c.get(200, 300)), brightness(c.get(200, 395)));
         assert!(high > 3 * low, "{high} against {low}");
+    }
+
+    #[test]
+    fn the_artist_row_is_readable_on_a_white_cover() {
+        let c = render(&simple_app(0), None, 0);
+        // Beside the text (which is about 110 px wide) the scrim is what is behind it.
+        let behind = brightness(c.get(240 + 110, SIMPLE_ARTIST_Y as usize));
+        assert!(behind * 100 <= 765 * 45, "{behind} of 765 behind the artist row");
+        let rgb = crate::layout::SIMPLE_ARTIST_RGB;
+        assert!([rgb >> 16, rgb >> 8 & 0xff, rgb & 0xff].iter().all(|&ch| ch >= 0xd0), "the artist text is light");
     }
 
     #[test]
@@ -133,7 +155,7 @@ mod tests {
         let (artist, track) = text_rows(&fonts, &long, &long);
         assert!(artist.ends_with('…') && track.ends_with('…'));
         assert!(
-            fonts.width(&artist, SIMPLE_ARTIST_SIZE, Weight::Regular)
+            fonts.width(&artist, SIMPLE_ARTIST_SIZE, Weight::Bold)
                 <= simple_row_width(SIMPLE_ARTIST_Y, SIMPLE_ARTIST_SIZE)
         );
         assert!(

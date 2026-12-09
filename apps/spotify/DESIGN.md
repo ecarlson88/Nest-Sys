@@ -179,7 +179,7 @@ stepping between controls.
   volume support (`supports_volume` false): the ring does nothing.
 - **No** previous, next or control icons. Hold still opens the menu, long
   hold still exits.
-- **Art:** 340 px across, centred (radius 170), clipped round. The progress
+- **Art:** 350 px across, centred (radius 175), clipped round. The progress
   ring peeks out behind it as now.
 - **Text:** artist (22 px, grey) and track (28 px, bold, white) on the
   bottom of the art, over a dark gradient that fades from clear to about 85%
@@ -208,7 +208,7 @@ stepping between controls.
   triangle when playing. It holds 600 ms and fades over 400 ms.
 - No sound on a ring turn when volume is unsupported.
 - "Hold to exit" shows under the track, over the art's foot.
-- Art is decoded at 340 px; the full layout scales it to 212 when it draws.
+- Art is decoded at 350 px; the full layout scales it to 212 when it draws.
 - The menu's list does not wrap, as the ring does not: nothing is drawn
   above the first row.
 - In a browser the choice lasts the session (`-- --simple` starts with it);
