@@ -654,7 +654,7 @@ impl Home {
 
     /// Whether a failed join of `network` may be tried again: not for a
     /// network Nest saved, which our file must not hold a second time.
-    fn can_try_again(&self, network: &Network) -> bool {
+    pub fn can_try_again(&self, network: &Network) -> bool {
         !self.saved_as(network).is_some_and(|s| s.from_nest)
     }
 

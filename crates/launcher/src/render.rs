@@ -7,8 +7,10 @@ use nest_ui::canvas::{mix, Canvas, Weight};
 use nest_ui::look::{dots, drum_ends, edge, status, Motion, ACCENT, BG, C, DIM, DIM2, EDIT, FG, RED, TRACK};
 
 use crate::home::{Entry, Home, Mode, Row, BUMP_MS, ROWS};
+use crate::keyboard::{Key, Keyboard, SETS};
 use crate::shelf::{Can, Row as ShelfRow};
 use crate::time::From;
+use crate::wifi::{Current, JoinError, Network, Security};
 
 /// How far apart the list's icons sit, centre to centre.
 const STEP: f32 = 190.0;
@@ -51,11 +53,14 @@ fn draw(home: &Home, canvas: &mut Canvas, m: &mut Motion) {
         Mode::Info => info(home, canvas),
         Mode::GetApps { row } => get_apps(home, *row, canvas, m),
         Mode::GetApp { id, confirm, back } => get_app(home, id, *confirm, *back, canvas),
-        Mode::Wifi { .. }
-        | Mode::SavedList { .. }
-        | Mode::Keyboard { .. }
-        | Mode::Joining { .. }
-        | Mode::Joined { .. } => status(canvas, "Wi-Fi", ""),
+        Mode::Wifi { row } => wifi_page(home, *row, canvas, m),
+        Mode::SavedList { row, confirm } => saved_list(home, *row, *confirm, canvas, m),
+        Mode::Keyboard { network, keyboard } => ring_keyboard(network, keyboard, canvas),
+        Mode::Joining { network, .. } => {
+            status(canvas, "Connecting…", &network.name);
+            hint(canvas, 400.0, "Hold to cancel");
+        }
+        Mode::Joined { network, result, again, .. } => joined(home, network, result, *again, canvas),
         Mode::Notice { title, detail, .. } => {
             status(canvas, title, detail);
             hint(canvas, 400.0, "Click to go back");
@@ -207,7 +212,7 @@ fn row_text(home: &Home, row: Row) -> String {
         },
         Row::Sounds => format!("Sounds  {}", if home.state.sounds { "On" } else { "Off" }),
         Row::Beta => format!("Beta apps  {}", if home.state.beta { "On" } else { "Off" }),
-        Row::Wifi => "Wi-Fi".into(),
+        Row::Wifi => format!("Wi-Fi  {}", home.wifi.current.as_ref().map_or("Not connected", |c| c.name.as_str())),
         Row::Back => "Back".into(),
     }
 }
@@ -402,6 +407,156 @@ fn info(home: &Home, canvas: &mut Canvas) {
     hint(canvas, 430.0, "Click to go back");
 }
 
+/// A network's line under the Wi-Fi page's drum: its security, signal and
+/// whether it is saved. In words: the font has no lock or bars.
+fn network_state(n: &Network) -> String {
+    let lock = if n.security == Security::Open { "Open" } else { "Password" };
+    let signal = match n.strength {
+        0..35 => "Weak signal",
+        35..70 => "Fair signal",
+        _ => "Strong signal",
+    };
+    let mut parts = vec![lock, signal];
+    if n.connected {
+        parts.insert(0, "Connected");
+    } else if n.saved {
+        parts.push("Saved");
+    }
+    parts.join(" · ")
+}
+
+fn wifi_page(home: &Home, row: usize, canvas: &mut Canvas, m: &mut Motion) {
+    let w = &home.wifi;
+    canvas.text_centred(C, 80.0, "Wi-Fi", 30.0, Weight::Bold, 300.0, FG);
+    let on = match &w.current {
+        Some(Current { name, address: Some(a), .. }) => format!("On {name} · {a}"),
+        Some(Current { name, address: None, .. }) => format!("On {name}"),
+        None => "Not connected".into(),
+    };
+    canvas.text_centred(C, 118.0, &on, 20.0, Weight::Regular, 320.0, DIM);
+    let mut rows: Vec<String> = w.nearby.iter().map(|n| n.name.clone()).collect();
+    rows.extend(["Saved networks".into(), "Back".into()]);
+    let row = row.min(rows.len() - 1);
+    let pos = m.slide("wifi", rows.len(), row);
+    drum_ends(canvas, &rows, pos, TRACK, FG);
+    let (state, help) = match w.nearby.get(row) {
+        Some(n) if n.connected => (network_state(n), "The unit is on this one"),
+        Some(n) => (network_state(n), "Click to join"),
+        None if row == w.nearby.len() => (format!("{} saved", w.saved.len()), "Click to see or forget them"),
+        None => (String::new(), "Click to go back"),
+    };
+    canvas.text_centred(C, 384.0, &state, 20.0, Weight::Regular, ROW_STATE_W, DIM);
+    let help = match (w.scanning, w.nearby.is_empty()) {
+        (true, _) => "Scanning…",
+        (false, true) => "No networks found",
+        _ => help,
+    };
+    hint(canvas, 416.0, help);
+}
+
+fn saved_list(home: &Home, row: usize, confirm: u8, canvas: &mut Canvas, m: &mut Motion) {
+    let w = &home.wifi;
+    canvas.text_centred(C, 80.0, "Saved networks", 30.0, Weight::Bold, 330.0, FG);
+    let mut rows: Vec<String> = w.saved.iter().map(|s| String::from_utf8_lossy(&s.ssid).into_owned()).collect();
+    rows.push("Back".into());
+    let row = row.min(rows.len() - 1);
+    let pos = m.slide("wifi-saved", rows.len(), row);
+    drum_ends(canvas, &rows, pos, TRACK, FG);
+    let Some(saved) = w.saved.get(row) else {
+        hint(canvas, 416.0, "Click to go back");
+        return;
+    };
+    let current = w.current.as_ref().is_some_and(|c| c.ssid == saved.ssid);
+    let (state, help, colour) = match (saved.from_nest, current, confirm) {
+        (true, _, _) => ("Saved by Nest", "Not forgotten here", DIM),
+        (false, true, 0) => ("The unit is on it", "Click to forget", DIM),
+        (false, false, 0) => ("Saved here", "Click to forget", DIM),
+        (false, true, 1) => ("The unit is on it", "Forget it? Click again", RED),
+        (false, _, _) => ("", "Click again to forget", RED),
+    };
+    canvas.text_centred(C, 384.0, state, 20.0, Weight::Regular, ROW_STATE_W, DIM);
+    canvas.text_centred(C, 416.0, help, 19.0, Weight::Regular, 300.0, colour);
+}
+
+/// How a key is written on the keyboard: in words where the font has no
+/// symbol for it.
+fn key_label(key: Key, set: usize) -> String {
+    match key {
+        Key::Char(' ') => "space".into(),
+        Key::Char(c) => c.to_string(),
+        Key::Delete => "Del".into(),
+        Key::Done => "OK".into(),
+        Key::NextSet => ["ABC", "123", "#+=", "abc"][set % 4].into(),
+    }
+}
+
+/// How far apart the keys sit round the edge, in degrees.
+const KEY_STEP_DEG: f32 = 15.0;
+/// How far round the keys are drawn, each side of the top.
+const KEYS_SHOWN_DEG: f32 = 60.0;
+/// The keys' circle.
+const KEYS_R: f32 = 196.0;
+
+fn ring_keyboard(network: &Network, k: &Keyboard, canvas: &mut Canvas) {
+    let keys = SETS[k.set];
+    let n = keys.len() as i64;
+    // The keys round the top, the one to type in the middle and largest.
+    for o in -6i64..=6 {
+        let deg = o as f32 * KEY_STEP_DEG;
+        if deg.abs() > KEYS_SHOWN_DEG {
+            continue;
+        }
+        let key = keys[(k.at as i64 + o).rem_euclid(n) as usize];
+        let label = key_label(key, k.set);
+        let a = (deg - 90.0).to_radians();
+        let (x, y) = (C + KEYS_R * a.cos(), C + KEYS_R * a.sin());
+        let near = 1.0 - deg.abs() / (KEYS_SHOWN_DEG + KEY_STEP_DEG);
+        let word = label.chars().count() > 1;
+        let size = if o == 0 { 34.0 } else { 22.0 } * if word { 0.7 } else { 1.0 };
+        let colour = match key {
+            Key::Done if !k.done_ready() => DIM2,
+            _ if o == 0 => ACCENT,
+            _ => mix(BG, FG, near),
+        };
+        canvas.text_centred(x, y, &label, size, Weight::Bold, 90.0, colour);
+    }
+    canvas.text_centred(C, 176.0, &network.name, 22.0, Weight::Regular, 300.0, DIM);
+    // The end of what is typed, as much as fits, and a cursor.
+    let mut shown: String = k.text.clone();
+    while canvas.fonts.width(&shown, 32.0, Weight::Bold) > 300.0 {
+        shown.remove(0);
+    }
+    canvas.line(110.0, 240.0, 370.0, 240.0, 64.0, TRACK);
+    canvas.text_centred(C, 240.0, &format!("{shown}_"), 32.0, Weight::Bold, 320.0, FG);
+    let help = match k.key() {
+        Key::Done if !k.done_ready() => format!("At least {} characters", k.min),
+        Key::Done => "Click to join".into(),
+        Key::Delete => "Click to delete".into(),
+        Key::NextSet => "Click for more characters".into(),
+        Key::Char(_) => format!("{} of {}", k.text.len(), crate::keyboard::MAX_PASSWORD),
+    };
+    hint(canvas, 300.0, &help);
+    hint(canvas, 400.0, "Hold to go back");
+}
+
+fn joined(home: &Home, network: &Network, result: &Result<Current, JoinError>, again: bool, canvas: &mut Canvas) {
+    match result {
+        Ok(c) => {
+            status(canvas, "Connected", &c.address.as_ref().map_or(c.name.clone(), |a| format!("{} · {a}", c.name)));
+            hint(canvas, 400.0, "Click to go back");
+        }
+        Err(e) => {
+            canvas.text_centred(C, 150.0, e.text(), 34.0, Weight::Bold, 340.0, RED);
+            canvas.text_centred(C, 200.0, &network.name, 22.0, Weight::Regular, 320.0, DIM);
+            let can_again = home.can_try_again(network);
+            if can_again {
+                pill_button(canvas, 292.0, "Try again", ACCENT, again);
+            }
+            pill_button(canvas, 360.0, "Back", TRACK, !again || !can_again);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -515,6 +670,86 @@ mod tests {
         h.asleep = true;
         r.frame(&h, &mut canvas, 0);
         assert_eq!(lit(&canvas), 0);
+    }
+
+    fn wifi_modes() -> (Home, Vec<Mode>) {
+        use crate::keyboard::Keyboard;
+        use crate::wifi::{Current, JoinError, Network, Saved, Secret, Security};
+        let mut h = home();
+        let net = |name: &str, security, strength, saved, connected| Network {
+            ssid: name.into(),
+            name: name.into(),
+            security,
+            strength,
+            saved,
+            connected,
+        };
+        h.wifi.nearby = vec![
+            net("Home", Security::Psk, 80, true, true),
+            net("Cafe", Security::Open, 50, false, false),
+            net("A very long venue guest network name", Security::Psk, 20, false, false),
+        ];
+        h.wifi.saved = vec![
+            Saved {
+                ssid: b"Home".to_vec(),
+                security: Security::Psk,
+                passphrase: Some("x".repeat(8)),
+                from_nest: false,
+            },
+            Saved { ssid: b"NestNet".to_vec(), security: Security::Psk, passphrase: None, from_nest: true },
+        ];
+        h.wifi.current =
+            Some(Current { ssid: b"Home".to_vec(), name: "Home".into(), address: Some("10.0.0.2".into()) });
+        let venue = h.wifi.nearby[2].clone();
+        let mut long = Keyboard::new(8, "a long password that will not fit at all".into());
+        long.set = 2;
+        let mut modes = vec![
+            Mode::Settings { row: 5, editing: false },
+            Mode::Wifi { row: 0 },
+            Mode::Wifi { row: 1 },
+            Mode::Wifi { row: 3 },
+            Mode::Wifi { row: 4 },
+            Mode::SavedList { row: 0, confirm: 1 },
+            Mode::SavedList { row: 1, confirm: 0 },
+            Mode::SavedList { row: 2, confirm: 0 },
+            Mode::Keyboard { network: venue.clone(), keyboard: Keyboard::new(8, "c0ffee".into()) },
+            Mode::Keyboard { network: venue.clone(), keyboard: long },
+            Mode::Joining { network: venue.clone(), password: Some(Secret("c0ffee12".into())) },
+            Mode::Joined {
+                network: venue.clone(),
+                result: Ok(Current {
+                    ssid: venue.ssid.clone(),
+                    name: venue.name.clone(),
+                    address: Some("10.1.2.3".into()),
+                }),
+                password: None,
+                again: false,
+            },
+            Mode::Joined { network: venue, result: Err(JoinError::WrongPassword), password: None, again: true },
+        ];
+        for set in 0..4 {
+            modes.push(Mode::Keyboard {
+                network: h.wifi.nearby[1].clone(),
+                keyboard: Keyboard { set, at: 0, text: String::new(), min: 8 },
+            });
+        }
+        (h, modes)
+    }
+
+    #[test]
+    fn draws_every_wifi_page() {
+        let (mut h, modes) = wifi_modes();
+        let mut canvas = Canvas::new(FACE);
+        let mut r = Renderer::new();
+        for mode in modes {
+            h.mode = mode.clone();
+            r.frame(&h, &mut canvas, 0);
+            assert!(lit(&canvas) > 1000, "{mode:?} drew little");
+        }
+        h.wifi = Default::default();
+        h.mode = Mode::Wifi { row: 0 };
+        r.frame(&h, &mut canvas, 0);
+        assert!(lit(&canvas) > 1000, "an empty page drew little");
     }
 
     #[test]
