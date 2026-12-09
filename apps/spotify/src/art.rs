@@ -4,8 +4,9 @@
 
 use nest_ui::canvas::Image;
 
-/// The art's side on the face, in pixels (twice the art's radius).
-pub const ART_PX: usize = 212;
+/// The art's side as decoded, in pixels: the simple layout draws it this
+/// large, and the full layout scales it down to 212 when it draws.
+pub const ART_PX: usize = 340;
 pub const ART_MAX_BYTES: usize = 512 * 1024;
 pub const ART_MAX_SIDE: usize = 1024;
 

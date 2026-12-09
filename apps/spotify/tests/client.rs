@@ -160,7 +160,7 @@ fn a_json_body_over_the_limit_is_a_server_problem() {
 fn art_is_downloaded_and_decoded() {
     let mock = Mock::serve(|_| Response::bytes(200, ART.to_vec()));
     let img = art_of(send(&client(&mock), Request::Art(format!("{}/img/a.jpg", mock.base)))).unwrap();
-    assert_eq!((img.width(), img.height()), (212, 212));
+    assert_eq!((img.width(), img.height()), (spotify::art::ART_PX, spotify::art::ART_PX));
     let r = &mock.requests()[0];
     assert_eq!(r.path, "/img/a.jpg");
     assert_eq!(r.header("authorization"), None, "the token is not sent to the image host");

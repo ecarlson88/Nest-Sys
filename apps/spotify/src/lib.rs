@@ -14,6 +14,7 @@ pub mod player;
 pub mod poll;
 pub mod qr;
 pub mod screen_off;
+pub mod settings;
 pub mod signin;
 pub mod volume;
 pub mod worker;
