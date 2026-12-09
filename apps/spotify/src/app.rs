@@ -6,6 +6,7 @@
 use crate::net::{Outcome, Problem, Reply, Request, Sent};
 use crate::player::Playback;
 use crate::poll::Poller;
+use crate::settings::Controls;
 use crate::volume::Throttle;
 use nest_ui::canvas::Image;
 use nest_ui::input::{Event, ListGear};
@@ -22,13 +23,18 @@ pub enum Control {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuItem {
     SignInAgain,
+    /// Switches between the full and the simple playing screen.
+    Controls,
     Back,
 }
 
 impl MenuItem {
-    pub fn label(self) -> &'static str {
+    /// The row's text; the Controls row says which layout is on.
+    pub fn label(self, controls: Controls) -> &'static str {
         match self {
             MenuItem::SignInAgain => "Sign in again",
+            MenuItem::Controls if controls == Controls::Simple => "Controls: Simple",
+            MenuItem::Controls => "Controls: Full",
             MenuItem::Back => "Back",
         }
     }
@@ -44,6 +50,8 @@ pub enum Screen {
         focus: Control,
     },
     Volume,
+    /// Playing, with the simple controls.
+    Simple,
     /// Nothing playing, or no active device: the logo.
     Idle,
     Problem(Problem),
@@ -97,6 +105,11 @@ pub struct App {
     /// The menu, over `mode`, with the item at the middle.
     menu: Option<usize>,
     focus: Control,
+    /// Which playing screen is shown, and a change not yet saved.
+    controls: Controls,
+    save_controls: Option<Controls>,
+    /// What the simple controls last did, to show over the art, and when.
+    overlay_from: Option<(OverlayKind, u64)>,
     /// The playback shown, and when its reply came.
     current: Option<Playback>,
     received_ms: u64,
@@ -129,7 +142,7 @@ pub struct App {
 }
 
 impl App {
-    pub const MENU: [MenuItem; 2] = [MenuItem::SignInAgain, MenuItem::Back];
+    pub const MENU: [MenuItem; 3] = [MenuItem::SignInAgain, MenuItem::Controls, MenuItem::Back];
 
     pub fn new(signed_in: bool, screen_off_ms: Option<u64>, now_ms: u64) -> App {
         App {
@@ -143,6 +156,9 @@ impl App {
             mode: if signed_in { Mode::Controls } else { Mode::Setup },
             menu: None,
             focus: Control::PlayPause,
+            controls: Controls::Full,
+            save_controls: None,
+            overlay_from: None,
             current: None,
             received_ms: now_ms,
             poller: Poller::default(),
@@ -160,6 +176,26 @@ impl App {
             stopped: false,
             touched_ms: now_ms,
         }
+    }
+
+    /// The app showing `controls` (the saved choice) to begin with.
+    pub fn with_controls(mut self, controls: Controls) -> App {
+        self.controls = controls;
+        self
+    }
+
+    pub fn controls(&self) -> Controls {
+        self.controls
+    }
+
+    /// The menu's rows as drawn.
+    pub fn menu_rows(&self) -> Vec<String> {
+        Self::MENU.iter().map(|m| m.label(self.controls).to_string()).collect()
+    }
+
+    /// The choice to save, once after each change.
+    pub fn take_controls_to_save(&mut self) -> Option<Controls> {
+        self.save_controls.take()
     }
 
     /// True while a setup screen is what the app is on: no sign-in yet, "Sign in
@@ -189,6 +225,7 @@ impl App {
         match (self.mode, self.status) {
             (Mode::Setup, _) => Screen::Setup,
             (_, Status::Starting) => Screen::Starting,
+            (_, Status::Playing) if self.controls == Controls::Simple => Screen::Simple,
             (Mode::Volume, Status::Playing) => Screen::Volume,
             (_, Status::Playing) => Screen::Playing { focus: self.focus },
             (_, Status::Idle) => Screen::Idle,
@@ -260,7 +297,7 @@ impl App {
     }
 
     /// The controls the ring steps through, in order.
-    fn controls(&self) -> Vec<Control> {
+    fn ring_controls(&self) -> Vec<Control> {
         let volume = self.current.as_ref().is_some_and(|p| p.device.supports_volume);
         [Control::Volume, Control::Previous, Control::PlayPause, Control::Next]
             .into_iter()
@@ -286,7 +323,7 @@ impl App {
             Screen::Playing { focus } => {
                 let steps = self.gear.feed(detents);
                 if steps != 0 {
-                    let controls = self.controls();
+                    let controls = self.ring_controls();
                     let at = controls.iter().position(|&c| c == focus).unwrap_or(0);
                     let to = self.step(at, steps, controls.len());
                     self.focus = controls[to];
@@ -298,25 +335,30 @@ impl App {
                     self.menu = Some(self.step(at, steps, Self::MENU.len()));
                 }
             }
-            Screen::Volume => {
-                let Some(p) = self.current.as_mut() else { return };
-                let was = p.device.volume_percent.unwrap_or(VOLUME_UNKNOWN);
-                let want = was as i32 + detents;
-                let to = want.clamp(0, 100) as u8;
-                p.device.volume_percent = Some(to);
-                if to != was {
-                    self.sounds.push(Sound::Tick);
-                }
-                if to as i32 != want {
-                    self.sounds.push(Sound::End);
-                }
-                if self.poller.held(now_ms) {
-                    self.throttle.put(to);
-                } else if let Some(v) = self.throttle.set(to, now_ms) {
-                    self.command(Request::Volume(v), now_ms);
-                }
-            }
+            Screen::Volume => self.set_volume(detents, now_ms),
+            Screen::Simple => self.simple_turn(detents, now_ms),
             _ => {}
+        }
+    }
+
+    /// Moves the volume by `detents` percent (stopping at 0 and 100) and
+    /// sends it, a few times a second at most.
+    fn set_volume(&mut self, detents: i32, now_ms: u64) {
+        let Some(p) = self.current.as_mut() else { return };
+        let was = p.device.volume_percent.unwrap_or(VOLUME_UNKNOWN);
+        let want = was as i32 + detents;
+        let to = want.clamp(0, 100) as u8;
+        p.device.volume_percent = Some(to);
+        if to != was {
+            self.sounds.push(Sound::Tick);
+        }
+        if to as i32 != want {
+            self.sounds.push(Sound::End);
+        }
+        if self.poller.held(now_ms) {
+            self.throttle.put(to);
+        } else if let Some(v) = self.throttle.set(to, now_ms) {
+            self.command(Request::Volume(v), now_ms);
         }
     }
 
@@ -326,34 +368,52 @@ impl App {
                 self.sounds.push(Sound::End);
             }
             Screen::Playing { focus } => match focus {
-                Control::PlayPause => {
-                    let received_ms = self.received_ms;
-                    let Some(p) = self.current.as_mut() else { return };
-                    p.progress_ms = p.progress_at(received_ms, now_ms);
-                    p.is_playing = !p.is_playing;
-                    self.received_ms = now_ms;
-                    self.poller.track_ends_at(p.ends_at(now_ms));
-                    let request = if p.is_playing { Request::Play } else { Request::Pause };
-                    self.command(request, now_ms);
-                }
+                Control::PlayPause => self.toggle_play(now_ms),
                 Control::Previous => self.command(Request::Previous, now_ms),
                 Control::Next => self.command(Request::Next, now_ms),
                 Control::Volume => self.mode = Mode::Volume,
             },
+            Screen::Simple => self.simple_click(now_ms),
             Screen::Volume => {
                 self.mode = Mode::Controls;
                 self.focus = Control::Volume;
                 // Volume's Done did not poll while the ring turned: once now.
                 self.poller.soon();
             }
-            Screen::Menu { at } => {
-                self.menu = None;
-                if Self::MENU[at] == MenuItem::SignInAgain {
+            Screen::Menu { at } => match Self::MENU[at] {
+                MenuItem::SignInAgain => {
+                    self.menu = None;
                     self.mode = Mode::Setup;
                 }
-            }
+                MenuItem::Controls => {
+                    self.controls = match self.controls {
+                        Controls::Full => Controls::Simple,
+                        Controls::Simple => Controls::Full,
+                    };
+                    self.save_controls = Some(self.controls);
+                    // Volume mode belongs to the full layout.
+                    if self.mode == Mode::Volume {
+                        self.mode = Mode::Controls;
+                        self.focus = Control::PlayPause;
+                        self.throttle.clear();
+                    }
+                }
+                MenuItem::Back => self.menu = None,
+            },
             _ => {}
         }
+    }
+
+    /// Pauses what is playing or plays what is paused, shown at once.
+    fn toggle_play(&mut self, now_ms: u64) {
+        let received_ms = self.received_ms;
+        let Some(p) = self.current.as_mut() else { return };
+        p.progress_ms = p.progress_at(received_ms, now_ms);
+        p.is_playing = !p.is_playing;
+        self.received_ms = now_ms;
+        self.poller.track_ends_at(p.ends_at(now_ms));
+        let request = if p.is_playing { Request::Play } else { Request::Pause };
+        self.command(request, now_ms);
     }
 
     fn hold_released(&mut self) {
@@ -404,7 +464,7 @@ impl App {
                 // While the ring sets the volume, the user's level stands:
                 // Spotify's answer lags behind it.
                 let local = self.current.as_ref().and_then(|p| p.device.volume_percent);
-                if self.mode == Mode::Volume || self.throttle.is_waiting() {
+                if self.adjusting_volume(now_ms) || self.throttle.is_waiting() {
                     if let Some(p) = playback.as_mut() {
                         p.device.volume_percent = local.or(p.device.volume_percent);
                     }
@@ -421,7 +481,7 @@ impl App {
                 self.received_ms = now_ms;
                 self.status = if has_track { Status::Playing } else { Status::Idle };
             }
-            Outcome::Done if reply.id == self.volume_id && self.mode == Mode::Volume => {}
+            Outcome::Done if reply.id == self.volume_id && self.adjusting_volume(now_ms) => {}
             Outcome::Done => self.poller.soon(),
             Outcome::Failed(p) => self.status = Status::Problem(p),
             Outcome::RateLimited { retry_after_ms } => {
@@ -487,6 +547,9 @@ impl App {
         self.out.push(Sent { id, request });
     }
 }
+
+mod simple;
+pub use simple::{Overlay, OverlayKind, OVERLAY_FADE_MS, OVERLAY_HOLD_MS};
 
 #[cfg(test)]
 mod tests {
@@ -831,10 +894,29 @@ mod input_tests {
 
         let mut a = playing();
         hold(&mut a, 1_000);
-        turn(&mut a, 2, 2_000);
-        assert_eq!(a.screen(), Screen::Menu { at: 1 });
+        turn(&mut a, 4, 2_000);
+        assert_eq!(a.screen(), Screen::Menu { at: 2 }, "Back is the third row");
         click(&mut a, 2_100);
         assert_eq!(a.screen(), Screen::Playing { focus: Control::PlayPause });
+    }
+
+    #[test]
+    fn menu_controls_row_toggles_and_asks_to_save() {
+        let mut a = playing();
+        assert_eq!(a.controls(), Controls::Full);
+        hold(&mut a, 1_000);
+        turn(&mut a, 2, 2_000);
+        assert_eq!(a.screen(), Screen::Menu { at: 1 });
+        assert_eq!(a.menu_rows()[1], "Controls: Full");
+        click(&mut a, 2_100);
+        assert_eq!(a.screen(), Screen::Menu { at: 1 }, "the menu stays open");
+        assert_eq!(a.controls(), Controls::Simple);
+        assert_eq!(a.menu_rows()[1], "Controls: Simple");
+        assert_eq!(a.take_controls_to_save(), Some(Controls::Simple));
+        assert_eq!(a.take_controls_to_save(), None);
+        click(&mut a, 2_200);
+        assert_eq!(a.controls(), Controls::Full);
+        assert_eq!(a.take_controls_to_save(), Some(Controls::Full));
     }
 
     #[test]

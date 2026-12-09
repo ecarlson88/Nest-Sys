@@ -150,3 +150,66 @@ As the approved mockup (v3), in face pixels on the 480 circle:
   trades the code for tokens, saves `credentials.json` and ends setup.
 - Tokens, codes, the verifier and the key never reach logs or pages. The Client
   ID is not secret and is filled into the form when one is saved.
+
+## Simple controls (built, 2026-12-09)
+
+A second layout for the playing screen, chosen in the menu. The full layout
+stays as it is. Both use the same sign-in, polling, art and volume sending.
+
+**Why:** after using the full layout, a remote with only play/pause and
+volume is enough, and a bigger picture is nicer than four small buttons.
+
+**Goals:** a bigger picture; click and ring do one thing each, with no ring
+stepping between controls.
+**Non-goals:** a different app, a second sign-in, changes to the full layout.
+**Anti-goal:** the two layouts tangled into one state machine.
+
+### Setting
+
+- The menu (hold, then release) gets a middle row, **Controls: Full** or
+  **Controls: Simple**, between "Sign in again" and "Back". Clicking it
+  switches and saves, and the menu stays open.
+- Saved as `settings.json` in the app's folder, `{ "controls": "simple" }`;
+  anything missing or unreadable means Full. An update keeps it.
+
+### Simple layout
+
+- **Click** toggles play/pause, shown at once as in the full layout.
+- **Ring** is always volume, the same throttled sending. A device without
+  volume support (`supports_volume` false): the ring does nothing.
+- **No** previous, next or control icons. Hold still opens the menu, long
+  hold still exits.
+- **Art:** 340 px across, centred (radius 170), clipped round. The progress
+  ring peeks out behind it as now.
+- **Text:** artist (22 px, grey) and track (28 px, bold, white) on the
+  bottom of the art, over a dark gradient that fades from clear to about 85%
+  black. Always shown.
+- **After a click:** the art dims to 15% and a large play or pause icon shows
+  over it, for about a second, then fades back.
+- **While the ring turns:** the art dims to 15% as in the full layout's
+  volume mode, the green volume ring is drawn round the edge and the level
+  shows over the art; it fades back once the ring stops.
+- Logo, problem, sign-in and setup screens are unchanged.
+
+### Approaches considered
+
+1. A separate app: needs a second sign-in or shared code. Dropped.
+2. A flag through the existing state machine: ties the layouts together.
+   Dropped.
+3. **Chosen:** a setting, with Simple as its own small handling and drawing
+   code beside the full layout.
+
+### Calls made while building
+
+- The text stays on the art's bottom edge in every state; the gradient
+  fades with the art. The rows sit at y 334 (artist) and 366 (track) so the
+  track name stays on the art.
+- The icon shows the state the click led to: pause bars when paused, a play
+  triangle when playing. It holds 600 ms and fades over 400 ms.
+- No sound on a ring turn when volume is unsupported.
+- "Hold to exit" shows under the track, over the art's foot.
+- Art is decoded at 340 px; the full layout scales it to 212 when it draws.
+- The menu's list does not wrap, as the ring does not: nothing is drawn
+  above the first row.
+- In a browser the choice lasts the session (`-- --simple` starts with it);
+  on a unit it is saved to `settings.json`.
