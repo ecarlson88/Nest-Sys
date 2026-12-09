@@ -21,16 +21,18 @@ pub const RING_W: f32 = 10.0;
 
 /// The simple layout: the art is 340 px across, with the progress ring
 /// peeking 6 px out from behind it; the artist and track rows sit low on the
-/// art, over a scrim that darkens from `SCRIM_FROM` to the art's foot.
+/// art, over a scrim that darkens from `SCRIM_FROM` to full at `SCRIM_TO`.
 pub const SIMPLE_ART_R: f32 = 170.0;
 pub const SIMPLE_RING_R: f32 = 171.0;
 pub const SIMPLE_ARTIST_Y: f32 = 334.0;
 pub const SIMPLE_ARTIST_SIZE: f32 = 22.0;
+/// The artist row's colour: a light grey, bold, so it reads on a pale cover.
+pub const SIMPLE_ARTIST_RGB: u32 = 0xe8e8e8;
 pub const SIMPLE_TRACK_Y: f32 = 366.0;
 pub const SIMPLE_TRACK_SIZE: f32 = 28.0;
-pub const SCRIM_FROM: f32 = 290.0;
-pub const SCRIM_TO: f32 = 410.0;
-pub const SCRIM_ALPHA: f32 = 0.85;
+pub const SCRIM_FROM: f32 = 265.0;
+pub const SCRIM_TO: f32 = 365.0;
+pub const SCRIM_ALPHA: f32 = 0.9;
 
 /// The simple layout's rows stay inside this radius, just short of the
 /// volume ring (which starts at 199) that is drawn over them while the ring
