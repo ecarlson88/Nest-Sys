@@ -4,16 +4,16 @@
 use super::*;
 use crate::app::OverlayKind;
 use crate::layout::{
-    SCRIM_ALPHA, SCRIM_FROM, SCRIM_TO, SIMPLE_ARTIST_SIZE, SIMPLE_ARTIST_Y, SIMPLE_ART_R, SIMPLE_RING_R,
-    SIMPLE_TRACK_SIZE, SIMPLE_TRACK_Y,
+    simple_row_width, SCRIM_ALPHA, SCRIM_FROM, SCRIM_TO, SIMPLE_ARTIST_SIZE, SIMPLE_ARTIST_Y, SIMPLE_ART_R,
+    SIMPLE_RING_R, SIMPLE_TRACK_SIZE, SIMPLE_TRACK_Y,
 };
 use nest_ui::canvas::Fonts;
 
 /// The artist and track as they fit their rows.
 pub(super) fn text_rows(fonts: &Fonts, artists: &str, name: &str) -> (String, String) {
     (
-        fit_row(fonts, artists, SIMPLE_ARTIST_Y, SIMPLE_ARTIST_SIZE, Weight::Regular),
-        fit_row(fonts, name, SIMPLE_TRACK_Y, SIMPLE_TRACK_SIZE, Weight::Bold),
+        fonts.fit(artists, SIMPLE_ARTIST_SIZE, Weight::Regular, simple_row_width(SIMPLE_ARTIST_Y, SIMPLE_ARTIST_SIZE)),
+        fonts.fit(name, SIMPLE_TRACK_SIZE, Weight::Bold, simple_row_width(SIMPLE_TRACK_Y, SIMPLE_TRACK_SIZE)),
     )
 }
 
@@ -36,7 +36,8 @@ pub(super) fn draw(app: &App, canvas: &mut Canvas, now_ms: u64) {
     canvas.scrim(cx, cy, SIMPLE_ART_R, SCRIM_FROM, SCRIM_TO, BG, SCRIM_ALPHA * fade);
     if let Some(t) = &p.track {
         let (artist, name) = text_rows(&canvas.fonts, &t.artists, &t.name);
-        let (aw, nw) = (chord(SIMPLE_ARTIST_Y, ROW_MARGIN), chord(SIMPLE_TRACK_Y, ROW_MARGIN));
+        let aw = simple_row_width(SIMPLE_ARTIST_Y, SIMPLE_ARTIST_SIZE);
+        let nw = simple_row_width(SIMPLE_TRACK_Y, SIMPLE_TRACK_SIZE);
         canvas.text_centred(C, SIMPLE_ARTIST_Y, &artist, SIMPLE_ARTIST_SIZE, Weight::Regular, aw, DIM);
         canvas.text_centred(C, SIMPLE_TRACK_Y, &name, SIMPLE_TRACK_SIZE, Weight::Bold, nw, FG);
     }
@@ -108,13 +109,36 @@ mod tests {
     }
 
     #[test]
+    fn long_names_stay_clear_of_the_volume_ring() {
+        let mut p = playback(0, true);
+        let track = p.track.as_mut().unwrap();
+        (track.artists, track.name) = ("W".repeat(80), "W".repeat(80));
+        let a = app_with(Outcome::Player(Some(p)), Some(white())).with_controls(Controls::Simple);
+        let c = render(&a, None, 0);
+        // The volume ring is drawn over the text and covers radius 199 and out.
+        for y in 0..FACE {
+            for x in 0..FACE {
+                let r = ((x as f32 + 0.5 - 240.0).hypot(y as f32 + 0.5 - 240.0)).round();
+                if (200.0..235.0).contains(&r) {
+                    assert_eq!(c.get(x, y), BG, "text at ({x}, {y}), radius {r}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn long_names_stay_inside_the_circle() {
         let fonts = Fonts::new();
         let long = "Time ".repeat(40);
         let (artist, track) = text_rows(&fonts, &long, &long);
         assert!(artist.ends_with('…') && track.ends_with('…'));
-        assert!(fonts.width(&artist, SIMPLE_ARTIST_SIZE, Weight::Regular) <= chord(SIMPLE_ARTIST_Y, ROW_MARGIN));
-        assert!(fonts.width(&track, SIMPLE_TRACK_SIZE, Weight::Bold) <= chord(SIMPLE_TRACK_Y, ROW_MARGIN));
+        assert!(
+            fonts.width(&artist, SIMPLE_ARTIST_SIZE, Weight::Regular)
+                <= simple_row_width(SIMPLE_ARTIST_Y, SIMPLE_ARTIST_SIZE)
+        );
+        assert!(
+            fonts.width(&track, SIMPLE_TRACK_SIZE, Weight::Bold) <= simple_row_width(SIMPLE_TRACK_Y, SIMPLE_TRACK_SIZE)
+        );
         assert_eq!(text_rows(&fonts, "Khruangbin", "Time (You and I)").0, "Khruangbin");
     }
 }

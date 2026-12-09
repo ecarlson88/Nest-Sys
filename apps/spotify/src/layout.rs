@@ -32,6 +32,18 @@ pub const SCRIM_FROM: f32 = 290.0;
 pub const SCRIM_TO: f32 = 410.0;
 pub const SCRIM_ALPHA: f32 = 0.85;
 
+/// The simple layout's rows stay inside this radius, just short of the
+/// volume ring (which starts at 199) that is drawn over them while the ring
+/// turns, so no letter is ever cut by it.
+pub const SIMPLE_TEXT_R: f32 = 198.0;
+
+/// The widest a simple-layout row of `size` px centred on `y` may be: the
+/// chord of the `SIMPLE_TEXT_R` circle at the foot of its letters.
+pub fn simple_row_width(y: f32, size: f32) -> f32 {
+    let dy = y + size / 2.0 - 240.0;
+    2.0 * (SIMPLE_TEXT_R * SIMPLE_TEXT_R - dy * dy).max(0.0).sqrt()
+}
+
 /// The controls' icons are this tall; a selected one is ringed this wide.
 pub const ICON: f32 = 28.0;
 pub const SELECT_R: f32 = 30.0;
