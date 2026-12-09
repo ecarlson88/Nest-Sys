@@ -158,8 +158,9 @@ the unit is on, **Forget** asks once more.
 - Characters sit in an arc around the edge; one detent moves one
   character (not `LIST_DETENTS`: typing needs the speed, _call_); a click
   types the one at the top; a hold leaves the keyboard for the page.
-- Three sets: lower case, upper case, digits and symbols (printable ASCII,
-  space included). Each fits in about half a turn. The ends of every set
+- Four sets: lower case, upper case, digits with space and common
+  symbols, the other symbols (printable ASCII). Each fits in half a turn
+  (the symbols are split in two for that, _call_). The ends of every set
   hold **⌫** (delete the last character), **✓** (join) and the key to the
   next set.
 - The password is shown in plain text (_call_: typos are the main risk
