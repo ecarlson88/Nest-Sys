@@ -440,17 +440,14 @@ fn settings_close_the_list_and_switch_the_hints() {
     assert_eq!(app.settings.idle_s, Some(300));
     run(&mut app, &[Down, Up, Click, Down, Up, Click]);
     assert_eq!(app.settings.idle_s, Some(30));
-    // Brightness and screen off are the launcher's: no rows for them.
-    assert!(app.settings.sounds);
-    run(&mut app, &[Turn(1), Down, Up, Click]);
-    assert!(!app.settings.sounds, "a click switches the sounds");
+    // Brightness, screen off and sounds are the launcher's: no rows.
     run(&mut app, &[Turn(1), Down, Up, Click]);
     assert!(app.settings.clock24);
     // Network, and back.
     run(&mut app, &[Turn(1), Down, Up, Click]);
     assert_eq!(app.mode, Mode::Network);
     run(&mut app, &[Down, Up, Click]);
-    assert_eq!(app.mode, Mode::Settings { focus: 4 });
+    assert_eq!(app.mode, Mode::Settings { focus: 3 });
     // The last row, and a hold, go back to the list.
     run(&mut app, &[Turn(1), Down, Up, Click]);
     assert_eq!(app.mode, Mode::Menu { focus: SETTINGS });
@@ -475,21 +472,23 @@ fn settings_are_reachable_with_nothing_to_show() {
 
 #[test]
 fn settings_survive_a_round_trip_through_json() {
-    let s = Settings { hints: false, idle_s: None, clock24: true, sounds: false };
+    let s = Settings { hints: false, idle_s: None, clock24: true };
     assert_eq!(Settings::from_json(&s.to_json()), s);
-    let s = Settings { hints: true, idle_s: Some(300), clock24: false, sounds: true };
+    let s = Settings { hints: true, idle_s: Some(300), clock24: false };
     assert_eq!(Settings::from_json(&s.to_json()), s);
     assert_eq!(Settings::from_json(&json!({})), Settings::default(), "missing fields keep defaults");
 }
 
 #[test]
-fn brightness_and_screen_off_from_an_older_settings_file_are_ignored() {
+fn brightness_screen_off_and_sounds_from_an_older_settings_file_are_ignored() {
     let old = json!({"hints": false, "idle_s": 300, "clock24": true, "screen_off_s": 900, "brightness": 25,
                      "sounds": false});
     let s = Settings::from_json(&old);
-    assert_eq!(s, Settings { hints: false, idle_s: Some(300), clock24: true, sounds: false });
+    assert_eq!(s, Settings { hints: false, idle_s: Some(300), clock24: true });
     let written = s.to_json();
-    assert!(written.get("brightness").is_none() && written.get("screen_off_s").is_none(), "{written}");
+    for key in ["brightness", "screen_off_s", "sounds"] {
+        assert!(written.get(key).is_none(), "{key} in {written}");
+    }
 }
 
 #[test]
@@ -803,8 +802,8 @@ fn turns_and_clicks_leave_sounds() {
     app.idle = true;
     run(&mut app, &[Down, Up, Click]);
     assert!(app.take_sounds().is_empty());
-    // Off in Settings, nothing.
-    app.settings.sounds = false;
+    // With the launcher's Sounds off, nothing.
+    app.ring_sounds = false;
     run(&mut app, &[Turn(1), Down, Up, Click]);
     assert!(app.take_sounds().is_empty());
 }

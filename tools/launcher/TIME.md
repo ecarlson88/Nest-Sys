@@ -126,6 +126,7 @@ apps in-process and starts none):
 | `TZ`              | the POSIX rule, or `UTC0` when not set        |
 | `NEST_TZ_NAME`    | the zone's name (`America/Chicago`), or unset |
 | `NEST_SCREEN_OFF` | seconds (`60`) or `never`                     |
+| `NEST_SOUNDS`     | `on`, or `off` for no ring and click sounds   |
 
 `nest-ui` gets a small module that reads them: the screen-off time (the
 launcher's default, 60 s, when unset or malformed), and local time from

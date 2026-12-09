@@ -200,6 +200,7 @@ fn row_text(home: &Home, row: Row) -> String {
             None => "Zone  Not set".into(),
             Some(z) => format!("Zone  {}", z.name.as_deref().map_or_else(|| utc_offset(&z.rule), crate::zones::label)),
         },
+        Row::Sounds => format!("Sounds  {}", if home.state.sounds { "On" } else { "Off" }),
         Row::Beta => format!("Beta apps  {}", if home.state.beta { "On" } else { "Off" }),
         Row::Back => "Back".into(),
     }

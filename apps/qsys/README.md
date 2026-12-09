@@ -106,7 +106,7 @@ On the unit the piezo gives each step a soft low "tock", and a turn against
 an end (the Controls list's, a level at 0 or 100%) a slightly higher one; a
 click makes none by default (the ring's own switch clicks), and a turn
 that only wakes the screen is silent.
-Settings' **Sounds** turns them off. Their pitch and length are set in
+The launcher's **Sounds** setting turns them off. Their pitch and length are set in
 `config.json` (below).
 
 - **A Gain component** is a volume knob: the ring sets the level as it
@@ -154,19 +154,20 @@ Settings' **Sounds** turns them off. Their pitch and length are set in
   screen does not show: what was there fades out. So with the launcher's
   screen off at 1 min, its default, a home screen delay of 1 min never
   shows the clock; 30 s does.
-- **Brightness, screen off and time zone are the launcher's**, set in its
-  Settings, as in every app (APPS.md). An older `settings.json` that still
-  has Q-SYS's own `brightness` and `screen_off_s` has them ignored.
+- **Brightness, screen off, time zone and sounds are the launcher's**, set
+  in its Settings, as in every app (APPS.md). An older `settings.json` that
+  still has Q-SYS's own `brightness`, `screen_off_s` and `sounds` has them
+  ignored.
 - **Settings** ends the Controls list. Its rows: **Helper text** (click
   switches the small "Click to ..." hints on or off), **Home screen** (the
-  idle delay: 30 s, 1 min, 5 min or never), **Sounds** (on or off), **Clock** (12- or
+  idle delay: 30 s, 1 min, 5 min or never), **Clock** (12- or
   24-hour), **Core** (when it was found rather than configured: its name; a
   click opens the list to choose another), **Network** (the Core's
   address, this unit's IP, the design and the Core's state; click to go
   back) and **Back to Controls**. A hold also goes back. The simulator keeps
   settings in `qsys-settings.json` (`--settings PATH` to move it), and
-  reads `TZ` and `NEST_SCREEN_OFF` as the launcher would set them (UTC and
-  1 min without); it has no backlight, so dimming and screen off show only
+  reads `TZ`, `NEST_SCREEN_OFF` and `NEST_SOUNDS` as the launcher would
+  set them (UTC, 1 min and on without); it has no backlight, so dimming and screen off show only
   on the unit, which logs it if anything else (nlclient) changes the
   backlight while it runs.
 

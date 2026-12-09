@@ -441,9 +441,14 @@ mod unit {
             if launcher.step() {
                 s.fb.show(&launcher.canvas);
             }
-            for sound in launcher.take_sounds() {
-                if let (Some(b), Some(tone)) = (&beeper, tones.of(sound)) {
-                    b.play(tone);
+            // Taken either way, so that turning Sounds back on plays none
+            // left from while it was off.
+            let sounds = launcher.take_sounds();
+            if launcher.home.state.sounds {
+                for sound in sounds {
+                    if let (Some(b), Some(tone)) = (&beeper, tones.of(sound)) {
+                        b.play(tone);
+                    }
                 }
             }
             if let Some(found) = zones.as_ref().and_then(|rx| rx.try_recv().ok()) {

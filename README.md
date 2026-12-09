@@ -38,7 +38,7 @@ screen.
 ## How it works
 
 - **Launcher** (`crates/launcher`): the program that runs at boot. It shows
-  the installed apps, Settings (brightness, screen timeout) and Info (address,
+  the installed apps, Settings (brightness, screen timeout, time zone, sounds) and Info (address,
   Wi-Fi, versions). It runs one app at a time and keeps the unit awake. At
   boot it starts the app you used last.
 - **Apps**: separate programs, each with a folder under

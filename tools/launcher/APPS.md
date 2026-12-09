@@ -102,6 +102,7 @@ and `apps/qsys/package/`.
   | `TZ`              | the time zone's POSIX rule, or `UTC0` when not set |
   | `NEST_TZ_NAME`    | the zone's name (`America/Chicago`), or unset      |
   | `NEST_SCREEN_OFF` | seconds until the screen goes off, or `never`      |
+  | `NEST_SOUNDS`     | `on`, or `off` for no ring and click sounds        |
 
   A change in Settings reaches an app the next time it starts.
 
@@ -146,8 +147,11 @@ starting twice in a row, the launcher stays on the list instead.
 - `look` has the colours, the wheel (`drum`), dots, the edge arc and a
   message page (`status`). Inter is the font, in three weights.
 - Sounds: `Tick` for a step, `End` against an end, silent on a click.
-- **Settings the launcher has are the launcher's.** Brightness, screen off
-  and time zone are the same in every app: follow them, and depart only
+  Play them with `Tones::from_env()`, silent when the launcher's Sounds is
+  off. An alert (a timer's chime) is not one of these: it sounds either
+  way.
+- **Settings the launcher has are the launcher's.** Brightness, screen off,
+  time zone and sounds are the same in every app: follow them, and depart only
   where your app's purpose calls for it (a timer stays lit while it
   counts), saying so in its design rather than adding a setting. Keep
   settings of your own only for what is unique to your app.

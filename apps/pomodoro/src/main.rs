@@ -175,7 +175,7 @@ fn unit(dir: PathBuf) -> std::io::Result<()> {
     let mut fb = Framebuffer::open(Path::new("/dev/fb0"))?;
     let _console = Console::graphics();
     let mut inputs = Inputs::open(Path::new("/dev/input"))?;
-    let (beeper, tones) = (Beeper::open(), Tones::default());
+    let (beeper, tones) = (Beeper::open(), Tones::from_env());
     let start = std::time::Instant::now();
     let mut run = Runner::new(dir, 0);
     eprintln!("pomodoro: started on {}", run.front.app.preset.key());

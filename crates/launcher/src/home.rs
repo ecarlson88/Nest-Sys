@@ -44,11 +44,12 @@ pub enum Row {
     Brightness,
     ScreenOff,
     TimeZone,
+    Sounds,
     Beta,
     Back,
 }
 
-pub const ROWS: [Row; 5] = [Row::Brightness, Row::ScreenOff, Row::TimeZone, Row::Beta, Row::Back];
+pub const ROWS: [Row; 6] = [Row::Brightness, Row::ScreenOff, Row::TimeZone, Row::Sounds, Row::Beta, Row::Back];
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Mode {
@@ -465,6 +466,14 @@ impl Home {
                 self.save |= moved;
                 moved
             }
+            Row::Sounds => {
+                // Right is On, left is Off.
+                let to = steps > 0;
+                let moved = to != self.state.sounds;
+                self.state.sounds = to;
+                self.save |= moved;
+                moved
+            }
             Row::Beta => {
                 // Right is On, left is Off.
                 let to = steps > 0;
@@ -641,8 +650,8 @@ mod tests {
         assert_eq!(h.state.screen_off, ScreenOff::Never);
         assert!(h.take_save());
         h.handle(Event::Click, 0);
-        h.handle(turn(3), 0);
-        assert_eq!(h.mode, Mode::Settings { row: 4, editing: false });
+        h.handle(turn(4), 0);
+        assert_eq!(h.mode, Mode::Settings { row: 5, editing: false });
         h.handle(Event::Click, 0);
         assert_eq!((h.mode.clone(), h.focused()), (Mode::List, Entry::Settings));
     }
@@ -671,9 +680,9 @@ mod tests {
     fn beta_row_turns_beta_apps_on_and_off() {
         let mut h = home(State::default());
         assert!(!h.shelf.beta);
-        h.mode = Mode::Settings { row: 3, editing: false };
+        h.mode = Mode::Settings { row: 4, editing: false };
         h.handle(Event::Click, 0);
-        assert_eq!(h.mode, Mode::Settings { row: 3, editing: true });
+        assert_eq!(h.mode, Mode::Settings { row: 4, editing: true });
         h.handle(turn(-1), 0);
         assert_eq!(h.take_sounds().last(), Some(&Sound::End), "already off");
         h.handle(turn(1), 0);
@@ -685,6 +694,21 @@ mod tests {
         assert!(!h.state.beta && !h.shelf.beta);
         let h = home(State { beta: true, ..State::default() });
         assert!(h.shelf.beta, "from the saved state");
+    }
+
+    #[test]
+    fn sounds_row_turns_the_sounds_on_and_off() {
+        let mut h = home(State::default());
+        h.mode = Mode::Settings { row: 3, editing: false };
+        h.handle(Event::Click, 0);
+        assert_eq!(h.mode, Mode::Settings { row: 3, editing: true });
+        h.handle(turn(1), 0);
+        assert_eq!(h.take_sounds().last(), Some(&Sound::End), "already on");
+        h.handle(turn(-1), 0);
+        assert!(!h.state.sounds);
+        assert!(h.take_save());
+        h.handle(turn(2), 0);
+        assert!(h.state.sounds);
     }
 
     #[test]
