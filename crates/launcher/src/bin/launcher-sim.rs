@@ -208,7 +208,7 @@ fn run(a: Args) -> std::io::Result<()> {
                     continue;
                 }
                 Some(Action::Work(command)) => worker.send(command),
-                None => {}
+                Some(Action::Wifi(_)) | None => {}
             }
             if launcher.step() {
                 server.show(&launcher.canvas);

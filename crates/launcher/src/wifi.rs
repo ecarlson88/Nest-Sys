@@ -251,6 +251,71 @@ fn from_hex(text: &str) -> Option<Vec<u8>> {
     (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok()).collect()
 }
 
+/// A password, kept out of logs.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Secret(pub String);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(…)")
+    }
+}
+
+/// The network the unit is on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Current {
+    pub ssid: Vec<u8>,
+    pub name: String,
+    pub address: Option<String>,
+}
+
+/// Why a join did not work.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum JoinError {
+    WrongPassword,
+    OutOfRange,
+    Cancelled,
+    Other(String),
+}
+
+impl JoinError {
+    /// As the page says it.
+    pub fn text(&self) -> &str {
+        match self {
+            JoinError::WrongPassword => "Wrong password",
+            JoinError::OutOfRange => "Out of range",
+            JoinError::Cancelled => "Cancelled",
+            JoinError::Other(_) => "Could not join",
+        }
+    }
+}
+
+/// What the page asks of the Wi-Fi worker.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Command {
+    /// Look for networks; answered by Nearby and Current.
+    Scan,
+    /// Join `network` now. `new`: save it first, and take it out again if
+    /// the join does not work.
+    Join {
+        network: Saved,
+        new: bool,
+    },
+    /// Stop the join under way.
+    Cancel,
+    Forget(Vec<u8>),
+}
+
+/// What the Wi-Fi worker tells the page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Report {
+    Nearby(Vec<Network>),
+    /// Every saved network: ours, then Nest's.
+    Saved(Vec<Saved>),
+    Current(Option<Current>),
+    Joined(Result<Current, JoinError>),
+}
+
 /// A network nearby, as the page lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Network {
