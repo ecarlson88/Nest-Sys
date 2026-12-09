@@ -316,6 +316,268 @@ pub enum Report {
     Joined(Result<Current, JoinError>),
 }
 
+/// What connman says of a join under way.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Link {
+    Idle,
+    Connecting,
+    /// Joined, with the unit's address once it has one.
+    Ready(Option<String>),
+    Failed(JoinError),
+}
+
+/// What the worker needs of connman: on the unit over D-Bus, in tests and
+/// the simulator [`Fake`].
+pub trait Backend {
+    /// Looks for networks and lists them.
+    fn scan(&mut self) -> Result<Vec<Network>, String>;
+    fn current(&mut self) -> Option<Current>;
+    /// Asks to join a saved network now.
+    fn connect(&mut self, ssid: &[u8], security: Security) -> Result<(), String>;
+    fn link(&mut self, ssid: &[u8], security: Security) -> Link;
+    fn disconnect(&mut self, ssid: &[u8]);
+}
+
+/// How long a join is given.
+pub const JOIN_TIMEOUT_MS: u64 = 30_000;
+/// How often a join is looked at.
+pub const POLL_MS: u64 = 500;
+
+/// Joins `saved` (saving it first if `new`). `wait` waits one poll and
+/// says whether the join was cancelled; `polls` is how many it is given.
+/// Unless the join works, our file is put back as it was.
+pub fn join(
+    backend: &mut dyn Backend,
+    dir: &Path,
+    saved: &Saved,
+    new: bool,
+    polls: u32,
+    wait: &mut dyn FnMut() -> bool,
+) -> Result<Current, JoinError> {
+    let before = read_saved(dir).0;
+    // Put our file back as it was, unless the join worked.
+    let undo = |e: JoinError| {
+        if new {
+            if let Err(w) = write_saved(dir, &before) {
+                return JoinError::Other(w.to_string());
+            }
+        }
+        e
+    };
+    if new {
+        let mut file = before.clone();
+        file.put(saved.clone());
+        write_saved(dir, &file).map_err(|e| JoinError::Other(e.to_string()))?;
+    }
+    let (ssid, security) = (saved.ssid.as_slice(), saved.security);
+    if let Err(e) = backend.connect(ssid, security) {
+        return Err(undo(JoinError::Other(e)));
+    }
+    for _ in 0..polls {
+        if wait() {
+            backend.disconnect(ssid);
+            return Err(undo(JoinError::Cancelled));
+        }
+        match backend.link(ssid, security) {
+            Link::Ready(address) => {
+                let name = String::from_utf8_lossy(ssid).into_owned();
+                return Ok(Current { ssid: ssid.to_vec(), name, address });
+            }
+            Link::Failed(e) => return Err(undo(e)),
+            Link::Idle | Link::Connecting => {}
+        }
+    }
+    backend.disconnect(ssid);
+    Err(undo(JoinError::Other("timed out".into())))
+}
+
+/// Every saved network: ours, then Nest's.
+pub fn all_saved(dir: &Path) -> Vec<Saved> {
+    let (ours, nest) = read_saved(dir);
+    let mut all = ours.networks();
+    all.extend(nest);
+    all
+}
+
+/// A stand-in for connman, for tests and the simulator: `networks` with
+/// their passwords (`None` for an open one); one with strength 0 is out of
+/// range. A join answers after `polls` looks, with the password saved for
+/// it in `dir`.
+pub struct Fake {
+    pub networks: Vec<(Network, Option<String>)>,
+    pub polls: u32,
+    /// What `connect` fails with, if it is to.
+    pub connect_error: Option<String>,
+    dir: std::path::PathBuf,
+    current: Option<Vec<u8>>,
+    joining: Option<(Vec<u8>, Link, u32)>,
+}
+
+impl Fake {
+    /// On the first network marked connected, if any.
+    pub fn new(dir: &Path, networks: Vec<(Network, Option<String>)>) -> Fake {
+        let current = networks.iter().find(|(n, _)| n.connected).map(|(n, _)| n.ssid.clone());
+        Fake { networks, polls: 2, connect_error: None, dir: dir.to_path_buf(), current, joining: None }
+    }
+
+    fn address(&self, ssid: &[u8]) -> Option<String> {
+        let i = self.networks.iter().position(|(n, _)| n.ssid == ssid).unwrap_or(0);
+        Some(format!("192.168.1.{}", 20 + i))
+    }
+}
+
+impl Backend for Fake {
+    fn scan(&mut self) -> Result<Vec<Network>, String> {
+        let current = self.current.clone();
+        Ok(self
+            .networks
+            .iter()
+            .filter(|(n, _)| n.strength > 0)
+            .map(|(n, _)| Network { connected: current.as_ref() == Some(&n.ssid), ..n.clone() })
+            .collect())
+    }
+
+    fn current(&mut self) -> Option<Current> {
+        let ssid = self.current.clone()?;
+        let address = self.address(&ssid);
+        Some(Current { name: String::from_utf8_lossy(&ssid).into_owned(), ssid, address })
+    }
+
+    fn connect(&mut self, ssid: &[u8], security: Security) -> Result<(), String> {
+        if let Some(e) = &self.connect_error {
+            return Err(e.clone());
+        }
+        let Some((network, password)) = self.networks.iter().find(|(n, _)| n.ssid == ssid && n.security == security)
+        else {
+            return Err("no such network".into());
+        };
+        let given = all_saved(&self.dir).into_iter().find(|s| s.ssid == ssid).and_then(|s| s.passphrase);
+        let answer = if network.strength == 0 {
+            Link::Failed(JoinError::OutOfRange)
+        } else if security != Security::Open && given != *password {
+            Link::Failed(JoinError::WrongPassword)
+        } else {
+            Link::Ready(self.address(ssid))
+        };
+        self.joining = Some((ssid.to_vec(), answer, self.polls));
+        Ok(())
+    }
+
+    fn link(&mut self, ssid: &[u8], _security: Security) -> Link {
+        let Some((joining, answer, left)) = &mut self.joining else { return Link::Idle };
+        if joining.as_slice() != ssid {
+            return Link::Idle;
+        }
+        if *left > 0 {
+            *left -= 1;
+            return Link::Connecting;
+        }
+        let answer = answer.clone();
+        self.joining = None;
+        if matches!(answer, Link::Ready(_)) {
+            self.current = Some(ssid.to_vec());
+        }
+        answer
+    }
+
+    fn disconnect(&mut self, ssid: &[u8]) {
+        if self.joining.as_ref().is_some_and(|(j, _, _)| j == ssid) {
+            self.joining = None;
+        } else if self.current.as_deref() == Some(ssid) {
+            self.current = None;
+        }
+    }
+}
+
+/// How the worker paces a join.
+#[derive(Clone, Copy, Debug)]
+pub struct Timing {
+    pub poll: std::time::Duration,
+    pub polls: u32,
+}
+
+impl Default for Timing {
+    fn default() -> Timing {
+        Timing { poll: std::time::Duration::from_millis(POLL_MS), polls: (JOIN_TIMEOUT_MS / POLL_MS) as u32 }
+    }
+}
+
+/// The thread that scans, joins and forgets, one thing at a time, so the
+/// screen's loop never waits on connman.
+pub struct Worker {
+    commands: std::sync::mpsc::Sender<Command>,
+    reports: std::sync::mpsc::Receiver<Report>,
+}
+
+impl Worker {
+    pub fn spawn(mut backend: Box<dyn Backend + Send>, dir: std::path::PathBuf, timing: Timing) -> Worker {
+        use std::sync::mpsc::RecvTimeoutError;
+        let (commands, inbox) = std::sync::mpsc::channel::<Command>();
+        let (outbox, reports) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            // Commands that came while a join was under way.
+            let mut queued = std::collections::VecDeque::new();
+            loop {
+                let Some(command) = queued.pop_front().or_else(|| inbox.recv().ok()) else { return };
+                let mut out = Vec::new();
+                match command {
+                    Command::Scan => {
+                        let saved = all_saved(&dir);
+                        let found = backend.scan().unwrap_or_else(|e| {
+                            eprintln!("wi-fi: scan: {e}");
+                            Vec::new()
+                        });
+                        out.push(Report::Nearby(nearby(found, &saved)));
+                        out.push(Report::Saved(saved));
+                    }
+                    Command::Join { network, new } => {
+                        let mut wait = || match inbox.recv_timeout(timing.poll) {
+                            Ok(Command::Cancel) | Err(RecvTimeoutError::Disconnected) => true,
+                            Ok(other) => {
+                                queued.push_back(other);
+                                false
+                            }
+                            Err(RecvTimeoutError::Timeout) => false,
+                        };
+                        out.push(Report::Joined(join(backend.as_mut(), &dir, &network, new, timing.polls, &mut wait)));
+                        out.push(Report::Saved(all_saved(&dir)));
+                    }
+                    // No join under way.
+                    Command::Cancel => {}
+                    Command::Forget(ssid) => {
+                        let (mut file, _) = read_saved(&dir);
+                        if file.remove(&ssid).is_some() {
+                            if let Err(e) = write_saved(&dir, &file) {
+                                eprintln!("wi-fi: could not save {}: {e}", dir.join(OUR_FILE).display());
+                            }
+                            if backend.current().is_some_and(|c| c.ssid == ssid) {
+                                backend.disconnect(&ssid);
+                            }
+                        }
+                        out.push(Report::Saved(all_saved(&dir)));
+                    }
+                }
+                out.push(Report::Current(backend.current()));
+                for report in out {
+                    if outbox.send(report).is_err() {
+                        return;
+                    }
+                }
+            }
+        });
+        Worker { commands, reports }
+    }
+
+    pub fn send(&self, command: Command) {
+        let _ = self.commands.send(command);
+    }
+
+    /// The next report, if one is waiting.
+    pub fn try_recv(&self) -> Option<Report> {
+        self.reports.try_recv().ok()
+    }
+}
+
 /// A network nearby, as the page lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Network {
@@ -527,5 +789,178 @@ mod tests {
             assert_eq!(mode & 0o777, 0o600);
         }
         assert_eq!(read_saved(dir.path()).0.networks(), ours.networks());
+    }
+
+    // The worker.
+
+    fn fake_dir() -> (tempfile::TempDir, Fake) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut home = net("Home", Security::Psk, 80);
+        home.connected = true;
+        let fake = Fake::new(
+            dir.path(),
+            vec![
+                (home, Some("homepass".into())),
+                (net("Cafe", Security::Open, 60), None),
+                (net("Venue", Security::Psk, 40), Some("letmein1".into())),
+                (net("Away", Security::Psk, 0), Some("faraway1".into())),
+            ],
+        );
+        (dir, fake)
+    }
+
+    fn ours(dir: &Path) -> Vec<Saved> {
+        read_saved(dir).0.networks()
+    }
+
+    fn never_cancelled() -> impl FnMut() -> bool {
+        || false
+    }
+
+    #[test]
+    fn a_join_saves_the_network_and_reports_the_address() {
+        let (dir, mut fake) = fake_dir();
+        let venue = saved(b"Venue", Security::Psk, Some("letmein1"));
+        let got = join(&mut fake, dir.path(), &venue, true, 10, &mut never_cancelled()).unwrap();
+        assert_eq!((got.name.as_str(), got.address.is_some()), ("Venue", true));
+        assert_eq!(ours(dir.path()), [venue]);
+        assert_eq!(fake.current().map(|c| c.name), Some("Venue".into()));
+    }
+
+    #[test]
+    fn a_wrong_password_is_not_saved() {
+        let (dir, mut fake) = fake_dir();
+        let bad = saved(b"Venue", Security::Psk, Some("wrongpw1"));
+        assert_eq!(join(&mut fake, dir.path(), &bad, true, 10, &mut never_cancelled()), Err(JoinError::WrongPassword));
+        assert!(ours(dir.path()).is_empty());
+        assert!(
+            !dir.path().join(OUR_FILE).exists()
+                || std::fs::read_to_string(dir.path().join(OUR_FILE)).unwrap().is_empty()
+        );
+        let away = saved(b"Away", Security::Psk, Some("faraway1"));
+        assert_eq!(join(&mut fake, dir.path(), &away, true, 10, &mut never_cancelled()), Err(JoinError::OutOfRange));
+        assert!(ours(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn a_new_password_replaces_the_saved_one_only_on_success() {
+        let (dir, mut fake) = fake_dir();
+        let text = "[service_venue]\nType = wifi\nSSID = 56656e7565\nSecurity = psk\nPassphrase = old12345\n";
+        std::fs::write(dir.path().join(OUR_FILE), text).unwrap();
+        let bad = saved(b"Venue", Security::Psk, Some("bad12345"));
+        assert!(join(&mut fake, dir.path(), &bad, true, 10, &mut never_cancelled()).is_err());
+        assert_eq!(std::fs::read_to_string(dir.path().join(OUR_FILE)).unwrap(), text, "put back exactly");
+        let good = saved(b"Venue", Security::Psk, Some("letmein1"));
+        assert!(join(&mut fake, dir.path(), &good, true, 10, &mut never_cancelled()).is_ok());
+        assert_eq!(ours(dir.path()), [good]);
+    }
+
+    #[test]
+    fn a_saved_network_is_joined_without_touching_the_file() {
+        let (dir, mut fake) = fake_dir();
+        let text = "[service_x]\nType = wifi\nSSID = 56656e7565\nSecurity = psk\nPassphrase = wrongpw1\n";
+        std::fs::write(dir.path().join(OUR_FILE), text).unwrap();
+        let venue = ours(dir.path()).remove(0);
+        assert!(join(&mut fake, dir.path(), &venue, false, 10, &mut never_cancelled()).is_err());
+        assert_eq!(std::fs::read_to_string(dir.path().join(OUR_FILE)).unwrap(), text);
+    }
+
+    #[test]
+    fn a_cancel_ends_the_join_and_restores_the_file() {
+        let (dir, mut fake) = fake_dir();
+        fake.polls = 100;
+        let venue = saved(b"Venue", Security::Psk, Some("letmein1"));
+        let mut waits = 0;
+        let mut cancel_on_third = || {
+            waits += 1;
+            waits == 3
+        };
+        assert_eq!(join(&mut fake, dir.path(), &venue, true, 10, &mut cancel_on_third), Err(JoinError::Cancelled));
+        assert!(ours(dir.path()).is_empty());
+        assert_eq!(fake.current().map(|c| c.name), Some("Home".into()), "back on home");
+    }
+
+    #[test]
+    fn a_join_that_never_finishes_times_out() {
+        let (dir, mut fake) = fake_dir();
+        fake.polls = u32::MAX;
+        let venue = saved(b"Venue", Security::Psk, Some("letmein1"));
+        let got = join(&mut fake, dir.path(), &venue, true, 5, &mut never_cancelled());
+        assert!(matches!(got, Err(JoinError::Other(_))), "{got:?}");
+        assert!(ours(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn backend_errors_end_the_join_and_restore_the_file() {
+        let (dir, mut fake) = fake_dir();
+        fake.connect_error = Some("connman is not running".into());
+        let venue = saved(b"Venue", Security::Psk, Some("letmein1"));
+        let got = join(&mut fake, dir.path(), &venue, true, 10, &mut never_cancelled());
+        assert_eq!(got, Err(JoinError::Other("connman is not running".into())));
+        assert!(ours(dir.path()).is_empty());
+    }
+
+    /// The worker's reports until `until` is among them, or a while.
+    fn reports_until(w: &Worker, until: impl Fn(&Report) -> bool) -> Vec<Report> {
+        let mut got = Vec::new();
+        for _ in 0..2000 {
+            while let Some(r) = w.try_recv() {
+                let done = until(&r);
+                got.push(r);
+                if done {
+                    return got;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        panic!("no such report in {got:?}");
+    }
+
+    fn fast() -> Timing {
+        Timing { poll: std::time::Duration::from_millis(1), polls: 50 }
+    }
+
+    #[test]
+    fn the_worker_scans_and_joins() {
+        let (dir, fake) = fake_dir();
+        let w = Worker::spawn(Box::new(fake), dir.path().to_path_buf(), fast());
+        w.send(Command::Scan);
+        let got = reports_until(&w, |r| matches!(r, Report::Current(_)));
+        let Some(Report::Nearby(list)) = got.iter().find(|r| matches!(r, Report::Nearby(_))) else { panic!("{got:?}") };
+        let names: Vec<&str> = list.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(names, ["Home", "Cafe", "Venue"], "out of range left out, the one the unit is on first");
+        let venue = saved(b"Venue", Security::Psk, Some("letmein1"));
+        w.send(Command::Join { network: venue.clone(), new: true });
+        let got = reports_until(&w, |r| matches!(r, Report::Current(_)));
+        assert!(matches!(&got[0], Report::Joined(Ok(c)) if c.name == "Venue"), "{got:?}");
+        assert!(got.contains(&Report::Saved(vec![venue])));
+    }
+
+    #[test]
+    fn the_worker_cancels_a_join_under_way() {
+        let (dir, mut fake) = fake_dir();
+        fake.polls = u32::MAX;
+        let w = Worker::spawn(Box::new(fake), dir.path().to_path_buf(), Timing { polls: u32::MAX, ..fast() });
+        w.send(Command::Join { network: saved(b"Venue", Security::Psk, Some("letmein1")), new: true });
+        w.send(Command::Cancel);
+        let got = reports_until(&w, |r| matches!(r, Report::Joined(_)));
+        assert_eq!(got.last(), Some(&Report::Joined(Err(JoinError::Cancelled))));
+        assert!(ours(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn forget_removes_and_leaves_nest_config_alone() {
+        let (dir, fake) = fake_dir();
+        let nest = "[service_home]\nType = wifi\nSSID = 486f6d65\nSecurity = psk\nPassphrase = homepass\n";
+        std::fs::write(dir.path().join(NEST_FILE), nest).unwrap();
+        let mut f = SavedFile::parse("");
+        f.put(saved(b"Cafe", Security::Open, None));
+        write_saved(dir.path(), &f).unwrap();
+        let w = Worker::spawn(Box::new(fake), dir.path().to_path_buf(), fast());
+        w.send(Command::Forget(b"Home".to_vec()));
+        w.send(Command::Forget(b"Cafe".to_vec()));
+        reports_until(&w, |r| matches!(r, Report::Saved(s) if s.len() == 1));
+        assert!(ours(dir.path()).is_empty());
+        assert_eq!(std::fs::read_to_string(dir.path().join(NEST_FILE)).unwrap(), nest);
     }
 }
