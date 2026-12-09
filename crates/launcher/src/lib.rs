@@ -19,6 +19,7 @@ pub mod run;
 pub mod shelf;
 pub mod state;
 pub mod time;
+pub mod wifi;
 pub mod zones;
 
 use std::time::Instant;
