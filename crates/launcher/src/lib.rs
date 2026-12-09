@@ -107,6 +107,11 @@ impl Launcher {
         self.dirty = true;
     }
 
+    pub fn wifi_report(&mut self, report: wifi::Report) {
+        self.home.wifi_report(report);
+        self.dirty = true;
+    }
+
     /// The worker's command if a Get apps fetch is due on its schedule.
     pub fn due_fetch(&mut self) -> Option<getapps::Command> {
         let t = self.now_ms();

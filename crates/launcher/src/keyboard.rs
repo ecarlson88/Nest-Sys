@@ -45,7 +45,7 @@ const SYMBOLS: &[Key] = &[Char('"'), Char('\''), Char('('), Char(')'), Char(',')
 /// fits in half a turn of the ring (60 detents).
 pub const SETS: [&[Key]; 4] = [LOWER, UPPER, DIGITS, SYMBOLS];
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Keyboard {
     /// Which of [`SETS`].
     pub set: usize,
@@ -54,6 +54,18 @@ pub struct Keyboard {
     pub text: String,
     /// The shortest text Done takes.
     pub min: usize,
+}
+
+/// Without the text, which is a password.
+impl std::fmt::Debug for Keyboard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Keyboard")
+            .field("set", &self.set)
+            .field("at", &self.at)
+            .field("typed", &self.text.len())
+            .field("min", &self.min)
+            .finish()
+    }
 }
 
 impl Keyboard {

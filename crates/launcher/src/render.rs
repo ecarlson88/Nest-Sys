@@ -51,6 +51,11 @@ fn draw(home: &Home, canvas: &mut Canvas, m: &mut Motion) {
         Mode::Info => info(home, canvas),
         Mode::GetApps { row } => get_apps(home, *row, canvas, m),
         Mode::GetApp { id, confirm, back } => get_app(home, id, *confirm, *back, canvas),
+        Mode::Wifi { .. }
+        | Mode::SavedList { .. }
+        | Mode::Keyboard { .. }
+        | Mode::Joining { .. }
+        | Mode::Joined { .. } => status(canvas, "Wi-Fi", ""),
         Mode::Notice { title, detail, .. } => {
             status(canvas, title, detail);
             hint(canvas, 400.0, "Click to go back");
@@ -202,6 +207,7 @@ fn row_text(home: &Home, row: Row) -> String {
         },
         Row::Sounds => format!("Sounds  {}", if home.state.sounds { "On" } else { "Off" }),
         Row::Beta => format!("Beta apps  {}", if home.state.beta { "On" } else { "Off" }),
+        Row::Wifi => "Wi-Fi".into(),
         Row::Back => "Back".into(),
     }
 }

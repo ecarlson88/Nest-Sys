@@ -8,8 +8,10 @@
 //! past an end bumps. Get apps lists the catalog's apps ([`Shelf`]); a click
 //! opens one, and a click on its page installs, updates or removes it
 //! ([`Action::Work`], for the front end's worker). Settings holds the
-//! launcher's brightness, how soon its screen goes off and the time zone; a
-//! hold leaves a page for the list. With no input for the Settings' time,
+//! launcher's brightness, how soon its screen goes off, the time zone and
+//! Wi-Fi, whose page lists the networks nearby and joins one, a password
+//! typed on the ring keyboard ([`Action::Wifi`], for the Wi-Fi worker); a
+//! hold leaves a page for the one before. With no input for the Settings' time,
 //! the screen goes off, unless Get apps is at work; the next input only
 //! wakes it.
 
@@ -18,9 +20,11 @@ use nest_ui::Sound;
 
 use crate::catalog::Catalog;
 use crate::getapps::Command;
+use crate::keyboard::{Keyboard, Typed};
 use crate::shelf::{Can, Shelf};
 use crate::state::{clamp_brightness, ScreenOff, State, BRIGHTNESS_STEP};
 use crate::time::Found;
+use crate::wifi::{self, Current, JoinError, Network, Saved, Secret, Security};
 use crate::zones;
 
 /// How long a bump at the end of the list lasts, in milliseconds.
@@ -46,10 +50,12 @@ pub enum Row {
     TimeZone,
     Sounds,
     Beta,
+    Wifi,
     Back,
 }
 
-pub const ROWS: [Row; 6] = [Row::Brightness, Row::ScreenOff, Row::TimeZone, Row::Sounds, Row::Beta, Row::Back];
+pub const ROWS: [Row; 7] =
+    [Row::Brightness, Row::ScreenOff, Row::TimeZone, Row::Sounds, Row::Beta, Row::Wifi, Row::Back];
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Mode {
@@ -70,6 +76,34 @@ pub enum Mode {
         confirm: bool,
         back: bool,
     },
+    /// The Wi-Fi page: the networks nearby, then Saved networks, then Back.
+    Wifi {
+        row: usize,
+    },
+    /// The saved networks, then Back. `confirm`: clicks so far towards
+    /// forgetting the one chosen (one is needed, two for the network the
+    /// unit is on).
+    SavedList {
+        row: usize,
+        confirm: u8,
+    },
+    /// Typing `network`'s password.
+    Keyboard {
+        network: Network,
+        keyboard: Keyboard,
+    },
+    /// Joining `network`, with the password typed, if one was.
+    Joining {
+        network: Network,
+        password: Option<Secret>,
+    },
+    /// How a join ended. `again`: Try again is chosen, not Back.
+    Joined {
+        network: Network,
+        result: Result<Current, JoinError>,
+        password: Option<Secret>,
+        again: bool,
+    },
     /// A message over the list (an app that failed), until a click or
     /// `until_ms`.
     Notice {
@@ -86,6 +120,21 @@ pub enum Action {
     Launch(usize),
     /// Give this to the Get apps worker.
     Work(Command),
+    /// Give this to the Wi-Fi worker.
+    Wifi(wifi::Command),
+}
+
+/// What the Wi-Fi page knows, from the Wi-Fi worker's reports.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WifiView {
+    pub current: Option<Current>,
+    pub nearby: Vec<Network>,
+    /// Ours, then Nest's.
+    pub saved: Vec<Saved>,
+    /// A scan is under way.
+    pub scanning: bool,
+    /// A join is under way.
+    pub joining: bool,
 }
 
 /// How an app ended.
@@ -101,6 +150,7 @@ pub struct Home {
     pub catalog: Catalog,
     pub state: State,
     pub shelf: Shelf,
+    pub wifi: WifiView,
     /// The entry in the middle of the list.
     pub focus: usize,
     pub mode: Mode,
@@ -128,6 +178,7 @@ impl Home {
             catalog,
             state,
             shelf,
+            wifi: WifiView::default(),
             focus,
             mode: Mode::List,
             info: Vec::new(),
@@ -243,10 +294,15 @@ impl Home {
         }
         match self.mode.clone() {
             Mode::List => self.on_list(ev, now_ms),
-            Mode::Settings { row, editing } => {
-                self.on_settings(ev, row, editing);
-                None
+            Mode::Settings { row, editing } => self.on_settings(ev, row, editing),
+            Mode::Wifi { row } => self.on_wifi(ev, row),
+            Mode::SavedList { row, confirm } => self.on_saved_list(ev, row, confirm),
+            Mode::Keyboard { network, keyboard } => self.on_keyboard(ev, network, keyboard),
+            Mode::Joining { .. } => {
+                // Cancelled once the worker says so.
+                (ev == Event::Hold).then_some(Action::Wifi(wifi::Command::Cancel))
             }
+            Mode::Joined { network, result, password, again } => self.on_joined(ev, network, result, password, again),
             Mode::Info => {
                 if matches!(ev, Event::Click | Event::Hold) {
                     self.back_to_list(Entry::Info);
@@ -322,12 +378,12 @@ impl Home {
         }
     }
 
-    fn on_settings(&mut self, ev: Event, row: usize, editing: bool) {
+    fn on_settings(&mut self, ev: Event, row: usize, editing: bool) -> Option<Action> {
         match ev {
             Event::Turn(detents) => {
                 let steps = self.gear.feed(detents);
                 if steps == 0 {
-                    return;
+                    return None;
                 }
                 if editing {
                     let moved = self.adjust(ROWS[row], steps);
@@ -342,12 +398,18 @@ impl Home {
                 self.sounds.push(Sound::Click);
                 match ROWS[row] {
                     Row::Back => self.back_to_list(Entry::Settings),
+                    Row::Wifi => {
+                        self.mode = Mode::Wifi { row: 0 };
+                        self.wifi.scanning = true;
+                        return Some(Action::Wifi(wifi::Command::Scan));
+                    }
                     _ => self.mode = Mode::Settings { row, editing: !editing },
                 }
             }
             Event::Hold => self.back_to_list(Entry::Settings),
             _ => {}
         }
+        None
     }
 
     fn on_get_apps(&mut self, ev: Event, row: usize) {
@@ -436,6 +498,256 @@ impl Home {
         None
     }
 
+    /// Back to Settings, on the Wi-Fi row.
+    fn back_to_settings(&mut self) {
+        let row = ROWS.iter().position(|&r| r == Row::Wifi).unwrap_or(0);
+        self.mode = Mode::Settings { row, editing: false };
+    }
+
+    /// The Wi-Fi page on `network`'s row, or the first.
+    fn back_to_wifi(&mut self, network: &Network) {
+        let row = self.wifi.nearby.iter().position(|n| n.ssid == network.ssid && n.security == network.security);
+        self.mode = Mode::Wifi { row: row.unwrap_or(0) };
+    }
+
+    /// A list's row after `steps`, held to `0..=last`, with its sound.
+    fn step_row(&mut self, row: usize, steps: i32, last: usize) -> usize {
+        let to = (row.min(last) as i64 + steps as i64).clamp(0, last as i64) as usize;
+        self.sounds.push(if to == row { Sound::End } else { Sound::Tick });
+        to
+    }
+
+    /// The saved network `network` is, if it is one.
+    fn saved_as(&self, network: &Network) -> Option<&Saved> {
+        self.wifi.saved.iter().find(|s| s.ssid == network.ssid && s.security == network.security)
+    }
+
+    /// Starts joining `network` as `saved`.
+    fn join(&mut self, network: Network, saved: Saved, new: bool, password: Option<Secret>) -> Option<Action> {
+        self.wifi.joining = true;
+        self.mode = Mode::Joining { network, password };
+        Some(Action::Wifi(wifi::Command::Join { network: saved, new }))
+    }
+
+    fn on_wifi(&mut self, ev: Event, row: usize) -> Option<Action> {
+        let n = self.wifi.nearby.len();
+        // The networks, then Saved networks, then Back.
+        match ev {
+            Event::Turn(detents) => {
+                let steps = self.gear.feed(detents);
+                if steps != 0 {
+                    let to = self.step_row(row, steps, n + 1);
+                    self.mode = Mode::Wifi { row: to };
+                }
+                None
+            }
+            Event::Click => {
+                let Some(network) = self.wifi.nearby.get(row).cloned() else {
+                    self.sounds.push(Sound::Click);
+                    if row == n {
+                        self.mode = Mode::SavedList { row: 0, confirm: 0 };
+                    } else {
+                        self.back_to_settings();
+                    }
+                    return None;
+                };
+                if network.connected {
+                    self.sounds.push(Sound::End);
+                    return None;
+                }
+                self.sounds.push(Sound::Click);
+                if let Some(saved) = self.saved_as(&network).cloned() {
+                    return self.join(network, saved, false, None);
+                }
+                if network.security == Security::Open {
+                    let saved = Saved {
+                        ssid: network.ssid.clone(),
+                        security: Security::Open,
+                        passphrase: None,
+                        from_nest: false,
+                    };
+                    return self.join(network, saved, true, None);
+                }
+                let keyboard = Keyboard::new(network.security.min_password(), String::new());
+                self.mode = Mode::Keyboard { network, keyboard };
+                None
+            }
+            Event::Hold => {
+                self.back_to_settings();
+                None
+            }
+            _ => None,
+        }
+    }
+
+    fn on_saved_list(&mut self, ev: Event, row: usize, confirm: u8) -> Option<Action> {
+        let n = self.wifi.saved.len();
+        match ev {
+            Event::Turn(detents) => {
+                let steps = self.gear.feed(detents);
+                if steps != 0 {
+                    let to = self.step_row(row, steps, n);
+                    self.mode = Mode::SavedList { row: to, confirm: 0 };
+                }
+                None
+            }
+            Event::Click => {
+                let Some(saved) = self.wifi.saved.get(row) else {
+                    self.sounds.push(Sound::Click);
+                    self.mode = Mode::Wifi { row: self.wifi.nearby.len() };
+                    return None;
+                };
+                if saved.from_nest {
+                    self.sounds.push(Sound::End);
+                    return None;
+                }
+                self.sounds.push(Sound::Click);
+                let current = self.wifi.current.as_ref().is_some_and(|c| c.ssid == saved.ssid);
+                let needed = if current { 2 } else { 1 };
+                if confirm < needed {
+                    self.mode = Mode::SavedList { row, confirm: confirm + 1 };
+                    return None;
+                }
+                let ssid = saved.ssid.clone();
+                self.mode = Mode::SavedList { row, confirm: 0 };
+                Some(Action::Wifi(wifi::Command::Forget(ssid)))
+            }
+            Event::Hold => {
+                self.mode = Mode::Wifi { row: self.wifi.nearby.len() };
+                None
+            }
+            _ => None,
+        }
+    }
+
+    fn on_keyboard(&mut self, ev: Event, network: Network, mut keyboard: Keyboard) -> Option<Action> {
+        match ev {
+            // One detent a key, not a list's two: typing wants the speed.
+            Event::Turn(detents) => {
+                keyboard.turn(detents);
+                self.sounds.push(Sound::Tick);
+            }
+            Event::Click => match keyboard.click() {
+                Typed::Refused => self.sounds.push(Sound::End),
+                Typed::Done => {
+                    self.sounds.push(Sound::Click);
+                    let text = keyboard.text;
+                    let saved = Saved {
+                        ssid: network.ssid.clone(),
+                        security: network.security,
+                        passphrase: Some(text.clone()),
+                        from_nest: false,
+                    };
+                    return self.join(network, saved, true, Some(Secret(text)));
+                }
+                _ => self.sounds.push(Sound::Click),
+            },
+            Event::Hold => {
+                self.back_to_wifi(&network);
+                return None;
+            }
+            _ => return None,
+        }
+        self.mode = Mode::Keyboard { network, keyboard };
+        None
+    }
+
+    /// Whether a failed join of `network` may be tried again: not for a
+    /// network Nest saved, which our file must not hold a second time.
+    fn can_try_again(&self, network: &Network) -> bool {
+        !self.saved_as(network).is_some_and(|s| s.from_nest)
+    }
+
+    fn on_joined(
+        &mut self,
+        ev: Event,
+        network: Network,
+        result: Result<Current, JoinError>,
+        password: Option<Secret>,
+        again: bool,
+    ) -> Option<Action> {
+        let can_again = result.is_err() && self.can_try_again(&network);
+        match ev {
+            Event::Turn(detents) => {
+                let steps = self.gear.feed(detents);
+                if steps == 0 {
+                    return None;
+                }
+                // Try again is above Back.
+                let to = can_again && steps < 0;
+                self.sounds.push(if to == again { Sound::End } else { Sound::Tick });
+                self.mode = Mode::Joined { network, result, password, again: to };
+                None
+            }
+            Event::Click if again && can_again => {
+                self.sounds.push(Sound::Click);
+                if network.security == Security::Open {
+                    let saved = Saved {
+                        ssid: network.ssid.clone(),
+                        security: Security::Open,
+                        passphrase: None,
+                        from_nest: false,
+                    };
+                    return self.join(network, saved, true, None);
+                }
+                let text = password.map(|p| p.0).unwrap_or_default();
+                let keyboard = Keyboard::new(network.security.min_password(), text);
+                self.mode = Mode::Keyboard { network, keyboard };
+                None
+            }
+            Event::Click | Event::Hold => {
+                self.sounds.push(Sound::Click);
+                if result.is_ok() {
+                    self.mode = Mode::Wifi { row: 0 };
+                } else {
+                    self.back_to_wifi(&network);
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+
+    /// The Wi-Fi worker said something.
+    pub fn wifi_report(&mut self, report: wifi::Report) {
+        match report {
+            wifi::Report::Nearby(nearby) => {
+                // The page stays on what it was on, as the rows move.
+                if let Mode::Wifi { row } = self.mode {
+                    let old = &self.wifi.nearby;
+                    let row = match old.get(row) {
+                        Some(n) => {
+                            nearby.iter().position(|x| x.ssid == n.ssid && x.security == n.security).unwrap_or(0)
+                        }
+                        None => nearby.len() + row.saturating_sub(old.len()).min(1),
+                    };
+                    self.mode = Mode::Wifi { row };
+                }
+                self.wifi.nearby = nearby;
+                self.wifi.scanning = false;
+            }
+            wifi::Report::Saved(saved) => {
+                self.wifi.saved = saved;
+                for n in &mut self.wifi.nearby {
+                    n.saved = self.wifi.saved.iter().any(|s| s.ssid == n.ssid && s.security == n.security);
+                }
+            }
+            wifi::Report::Current(current) => {
+                for n in &mut self.wifi.nearby {
+                    n.connected = current.as_ref().is_some_and(|c| c.ssid == n.ssid);
+                }
+                self.wifi.current = current;
+            }
+            wifi::Report::Joined(result) => {
+                self.wifi.joining = false;
+                if let Mode::Joining { network, password } = self.mode.clone() {
+                    let again = result.is_err() && self.can_try_again(&network);
+                    self.mode = Mode::Joined { network, result, password, again };
+                }
+            }
+        }
+    }
+
     /// Moves a setting `steps` choices; whether it moved.
     fn adjust(&mut self, row: Row, steps: i32) -> bool {
         match row {
@@ -483,7 +795,7 @@ impl Home {
                 self.save |= moved;
                 moved
             }
-            Row::Back => false,
+            Row::Wifi | Row::Back => false,
         }
     }
 
@@ -509,8 +821,8 @@ impl Home {
                 changed = true;
             }
         }
-        if self.shelf.job.is_some() {
-            // The screen stays on while Get apps works.
+        if self.shelf.job.is_some() || self.wifi.scanning || self.wifi.joining {
+            // The screen stays on while Get apps or Wi-Fi works.
             self.last_input_ms = now_ms;
         }
         if !self.asleep && self.state.screen_off.is_off(now_ms.saturating_sub(self.last_input_ms)) {
@@ -650,8 +962,8 @@ mod tests {
         assert_eq!(h.state.screen_off, ScreenOff::Never);
         assert!(h.take_save());
         h.handle(Event::Click, 0);
-        h.handle(turn(4), 0);
-        assert_eq!(h.mode, Mode::Settings { row: 5, editing: false });
+        h.handle(turn(5), 0);
+        assert_eq!(h.mode, Mode::Settings { row: 6, editing: false });
         h.handle(Event::Click, 0);
         assert_eq!((h.mode.clone(), h.focused()), (Mode::List, Entry::Settings));
     }
@@ -879,5 +1191,250 @@ mod tests {
         assert_eq!(h.mode, Mode::GetApp { id: "gone".into(), confirm: false, back: true });
         h.handle(Event::Click, 0);
         assert!(matches!(h.mode, Mode::GetApps { .. }));
+    }
+
+    // The Wi-Fi page.
+
+    use crate::keyboard::{Key, Keyboard, SETS};
+    use crate::wifi::{Command as Wifi, Current, JoinError, Network, Report, Saved, Secret, Security};
+
+    fn wnet(name: &str, security: Security, saved: bool, connected: bool) -> Network {
+        Network { ssid: name.into(), name: name.into(), security, strength: 50, saved, connected }
+    }
+
+    fn wsaved(name: &str, security: Security, passphrase: Option<&str>, from_nest: bool) -> Saved {
+        Saved { ssid: name.into(), security, passphrase: passphrase.map(Into::into), from_nest }
+    }
+
+    fn wifi_row() -> usize {
+        ROWS.iter().position(|&r| r == Row::Wifi).unwrap()
+    }
+
+    /// On the Wi-Fi page: on Home (saved here, the unit on it), with Cafe
+    /// (open), Venue (a password) and NestNet (saved by Nest) nearby.
+    fn wifi_home() -> Home {
+        let mut h = home(State::default());
+        h.wifi.nearby = vec![
+            wnet("Home", Security::Psk, true, true),
+            wnet("Cafe", Security::Open, false, false),
+            wnet("Venue", Security::Psk, false, false),
+            wnet("NestNet", Security::Psk, true, false),
+        ];
+        h.wifi.saved = vec![
+            wsaved("Home", Security::Psk, Some("homepass"), false),
+            wsaved("NestNet", Security::Psk, Some("nestpass"), true),
+        ];
+        h.wifi.current =
+            Some(Current { ssid: b"Home".to_vec(), name: "Home".into(), address: Some("10.0.0.2".into()) });
+        h.mode = Mode::Wifi { row: 0 };
+        h
+    }
+
+    fn typed(h: &mut Home, text: &str) -> Option<Action> {
+        let Mode::Keyboard { network, .. } = h.mode.clone() else { panic!("{:?}", h.mode) };
+        let at = SETS[0].iter().position(|&k| k == Key::Done).unwrap();
+        let keyboard = Keyboard { set: 0, at, text: text.into(), min: network.security.min_password() };
+        h.mode = Mode::Keyboard { network, keyboard };
+        h.handle(Event::Click, 0)
+    }
+
+    #[test]
+    fn wifi_row_opens_the_page_and_scans() {
+        let mut h = home(State::default());
+        assert_eq!(ROWS[wifi_row() + 1], Row::Back);
+        h.mode = Mode::Settings { row: wifi_row(), editing: false };
+        assert_eq!(h.handle(Event::Click, 0), Some(Action::Wifi(Wifi::Scan)));
+        assert_eq!(h.mode, Mode::Wifi { row: 0 });
+        assert!(h.wifi.scanning);
+        h.wifi_report(Report::Nearby(vec![wnet("Cafe", Security::Open, false, false)]));
+        assert!(!h.wifi.scanning);
+        assert_eq!(h.wifi.nearby.len(), 1);
+    }
+
+    #[test]
+    fn an_open_or_saved_network_joins_at_once() {
+        let mut h = wifi_home();
+        h.handle(turn(1), 0);
+        let cafe = wsaved("Cafe", Security::Open, None, false);
+        assert_eq!(h.handle(Event::Click, 0), Some(Action::Wifi(Wifi::Join { network: cafe, new: true })));
+        assert!(matches!(&h.mode, Mode::Joining { network, password: None } if network.name == "Cafe"));
+        assert!(h.wifi.joining);
+        let mut h = wifi_home();
+        h.mode = Mode::Wifi { row: 3 };
+        let nest = wsaved("NestNet", Security::Psk, Some("nestpass"), true);
+        assert_eq!(h.handle(Event::Click, 0), Some(Action::Wifi(Wifi::Join { network: nest, new: false })));
+    }
+
+    #[test]
+    fn a_locked_network_opens_the_keyboard() {
+        let mut h = wifi_home();
+        h.mode = Mode::Wifi { row: 2 };
+        assert_eq!(h.handle(Event::Click, 0), None);
+        let Mode::Keyboard { network, keyboard } = &h.mode else { panic!("{:?}", h.mode) };
+        assert_eq!((network.name.as_str(), keyboard), ("Venue", &Keyboard::new(8, String::new())));
+        // One detent moves one key.
+        h.handle(Event::Turn(1), 0);
+        assert!(matches!(&h.mode, Mode::Keyboard { keyboard, .. } if keyboard.key() == Key::Char('b')));
+        h.handle(Event::Click, 0);
+        assert!(matches!(&h.mode, Mode::Keyboard { keyboard, .. } if keyboard.text == "b"));
+        h.handle(Event::Hold, 0);
+        assert_eq!(h.mode, Mode::Wifi { row: 2 });
+    }
+
+    #[test]
+    fn done_joins_with_the_typed_password() {
+        let mut h = wifi_home();
+        h.mode = Mode::Wifi { row: 2 };
+        h.handle(Event::Click, 0);
+        assert_eq!(typed(&mut h, "short"), None, "too short for WPA");
+        assert_eq!(h.take_sounds().last(), Some(&Sound::End));
+        let venue = wsaved("Venue", Security::Psk, Some("letmein1"), false);
+        assert_eq!(typed(&mut h, "letmein1"), Some(Action::Wifi(Wifi::Join { network: venue, new: true })));
+        assert!(matches!(&h.mode, Mode::Joining { password: Some(p), .. } if p.0 == "letmein1"));
+    }
+
+    #[test]
+    fn a_failed_join_offers_try_again_with_the_password_kept() {
+        let mut h = wifi_home();
+        h.mode = Mode::Wifi { row: 2 };
+        h.handle(Event::Click, 0);
+        typed(&mut h, "letmein1");
+        h.wifi_report(Report::Joined(Err(JoinError::WrongPassword)));
+        assert!(!h.wifi.joining);
+        assert!(matches!(&h.mode, Mode::Joined { result: Err(JoinError::WrongPassword), again: true, .. }));
+        assert_eq!(h.handle(Event::Click, 0), None);
+        assert!(matches!(&h.mode, Mode::Keyboard { keyboard, .. } if keyboard.text == "letmein1"));
+        // Nest's own network: no Try again, as our file must not hold it.
+        let mut h = wifi_home();
+        h.mode = Mode::Wifi { row: 3 };
+        h.handle(Event::Click, 0);
+        h.wifi_report(Report::Joined(Err(JoinError::OutOfRange)));
+        assert!(matches!(&h.mode, Mode::Joined { again: false, .. }));
+        h.handle(turn(-1), 0);
+        assert!(matches!(&h.mode, Mode::Joined { again: false, .. }));
+        h.handle(Event::Click, 0);
+        assert_eq!(h.mode, Mode::Wifi { row: 3 });
+    }
+
+    #[test]
+    fn a_join_that_works_goes_back_to_the_page() {
+        let mut h = wifi_home();
+        h.mode = Mode::Wifi { row: 1 };
+        h.handle(Event::Click, 0);
+        let cafe = Current { ssid: b"Cafe".to_vec(), name: "Cafe".into(), address: Some("10.0.0.9".into()) };
+        h.wifi_report(Report::Joined(Ok(cafe.clone())));
+        assert!(matches!(&h.mode, Mode::Joined { result: Ok(c), .. } if *c == cafe));
+        h.wifi_report(Report::Current(Some(cafe)));
+        assert!(h.wifi.nearby.iter().any(|n| n.name == "Cafe" && n.connected));
+        assert!(h.wifi.nearby.iter().all(|n| n.name == "Cafe" || !n.connected));
+        h.handle(Event::Click, 0);
+        assert_eq!(h.mode, Mode::Wifi { row: 0 });
+    }
+
+    #[test]
+    fn a_hold_while_joining_cancels() {
+        let mut h = wifi_home();
+        h.mode = Mode::Wifi { row: 1 };
+        h.handle(Event::Click, 0);
+        assert_eq!(h.handle(Event::Hold, 0), Some(Action::Wifi(Wifi::Cancel)));
+        assert!(matches!(h.mode, Mode::Joining { .. }));
+        h.wifi_report(Report::Joined(Err(JoinError::Cancelled)));
+        assert!(matches!(h.mode, Mode::Joined { result: Err(JoinError::Cancelled), .. }));
+    }
+
+    #[test]
+    fn forgetting_the_current_network_asks_twice() {
+        let mut h = wifi_home();
+        h.wifi.saved.push(wsaved("Cafe", Security::Open, None, false));
+        h.mode = Mode::Wifi { row: 4 };
+        h.handle(Event::Click, 0);
+        assert_eq!(h.mode, Mode::SavedList { row: 0, confirm: 0 });
+        assert_eq!(h.handle(Event::Click, 0), None);
+        assert_eq!(h.handle(Event::Click, 0), None);
+        assert_eq!(h.mode, Mode::SavedList { row: 0, confirm: 2 });
+        assert_eq!(h.handle(Event::Click, 0), Some(Action::Wifi(Wifi::Forget(b"Home".to_vec()))));
+        // Another: once is enough; turning away forgets the click.
+        h.mode = Mode::SavedList { row: 2, confirm: 0 };
+        h.handle(Event::Click, 0);
+        h.handle(turn(-1), 0);
+        h.handle(turn(1), 0);
+        assert_eq!(h.mode, Mode::SavedList { row: 2, confirm: 0 });
+        h.handle(Event::Click, 0);
+        assert_eq!(h.handle(Event::Click, 0), Some(Action::Wifi(Wifi::Forget(b"Cafe".to_vec()))));
+        h.wifi_report(Report::Saved(vec![wsaved("NestNet", Security::Psk, Some("nestpass"), true)]));
+        assert!(h.wifi.nearby.iter().all(|n| n.saved == (n.name == "NestNet")));
+        // Back, then out to the page on its row.
+        h.mode = Mode::SavedList { row: 9, confirm: 0 };
+        h.handle(Event::Click, 0);
+        assert_eq!(h.mode, Mode::Wifi { row: 4 });
+    }
+
+    #[test]
+    fn nest_saved_networks_cannot_be_forgotten() {
+        let mut h = wifi_home();
+        h.mode = Mode::SavedList { row: 1, confirm: 0 };
+        for _ in 0..3 {
+            assert_eq!(h.handle(Event::Click, 0), None);
+        }
+        assert_eq!(h.mode, Mode::SavedList { row: 1, confirm: 0 });
+        assert_eq!(h.take_sounds(), [Sound::End, Sound::End, Sound::End]);
+    }
+
+    #[test]
+    fn the_screen_stays_on_while_joining() {
+        let mut h = wifi_home();
+        h.wifi.joining = true;
+        h.tick(10_000_000);
+        assert!(!h.asleep);
+        h.wifi.joining = false;
+        h.wifi.scanning = true;
+        h.tick(20_000_000);
+        assert!(!h.asleep);
+        h.wifi.scanning = false;
+        h.tick(30_000_000);
+        assert!(h.asleep);
+    }
+
+    #[test]
+    fn a_hold_leaves_the_page_for_settings() {
+        let mut h = wifi_home();
+        h.mode = Mode::Wifi { row: 2 };
+        h.handle(Event::Hold, 0);
+        assert_eq!(h.mode, Mode::Settings { row: wifi_row(), editing: false });
+        let mut h = wifi_home();
+        h.handle(turn(9), 0);
+        assert_eq!(h.mode, Mode::Wifi { row: 5 }, "Back, after the 4 networks and Saved networks");
+        h.handle(Event::Click, 0);
+        assert_eq!(h.mode, Mode::Settings { row: wifi_row(), editing: false });
+    }
+
+    #[test]
+    fn new_scan_results_keep_the_focus_on_the_same_row() {
+        let mut h = home(State::default());
+        h.mode = Mode::Settings { row: wifi_row(), editing: false };
+        h.handle(Event::Click, 0);
+        h.handle(turn(1), 0);
+        assert_eq!(h.mode, Mode::Wifi { row: 1 }, "Back, before any network is found");
+        let (cafe, venue) = (wnet("Cafe", Security::Open, false, false), wnet("Venue", Security::Psk, false, false));
+        h.wifi_report(Report::Nearby(vec![cafe.clone(), venue.clone()]));
+        assert_eq!(h.mode, Mode::Wifi { row: 3 }, "still Back");
+        h.mode = Mode::Wifi { row: 2 };
+        h.wifi_report(Report::Nearby(vec![venue.clone(), cafe.clone(), wnet("New", Security::Open, false, false)]));
+        assert_eq!(h.mode, Mode::Wifi { row: 3 }, "still Saved networks");
+        h.mode = Mode::Wifi { row: 0 };
+        h.wifi_report(Report::Nearby(vec![cafe, venue]));
+        assert_eq!(h.mode, Mode::Wifi { row: 1 }, "still on Venue");
+        h.wifi_report(Report::Nearby(vec![]));
+        assert_eq!(h.mode, Mode::Wifi { row: 0 }, "Venue gone: the first row");
+    }
+
+    #[test]
+    fn passwords_are_not_in_debug_output() {
+        let mode = Mode::Joining {
+            network: wnet("V", Security::Psk, false, false),
+            password: Some(Secret("hunter22".into())),
+        };
+        let keyboard = Keyboard::new(8, "hunter22".into());
+        assert!(!format!("{mode:?}{keyboard:?}").contains("hunter22"));
     }
 }
