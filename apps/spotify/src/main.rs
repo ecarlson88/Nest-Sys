@@ -379,7 +379,7 @@ fn unit(dir: std::path::PathBuf) -> std::io::Result<()> {
     let mut fb = Framebuffer::open(Path::new("/dev/fb0"))?;
     let _console = Console::graphics();
     let mut inputs = Inputs::open(Path::new("/dev/input"))?;
-    let (beeper, tones) = (Beeper::open(), Tones::default());
+    let (beeper, tones) = (Beeper::open(), Tones::from_env());
     let start = std::time::Instant::now();
     // Signed in when the credentials are saved, by the setup page.
     let saved = credentials::load(&dir);

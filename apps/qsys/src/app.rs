@@ -184,17 +184,15 @@ pub const SETTINGS: usize = usize::MAX;
 pub enum SettingsRow {
     Hints,
     Idle,
-    Sounds,
     Clock,
     Core,
     Network,
     Back,
 }
 
-pub const SETTINGS_ROWS: [SettingsRow; 7] = [
+pub const SETTINGS_ROWS: [SettingsRow; 6] = [
     SettingsRow::Hints,
     SettingsRow::Idle,
-    SettingsRow::Sounds,
     SettingsRow::Clock,
     SettingsRow::Core,
     SettingsRow::Network,
@@ -208,9 +206,9 @@ pub const IDLE_CHOICES: [Option<u64>; 4] = [Some(30), Some(60), Some(300), None]
 pub const HOME_DIM: f32 = 1.0 / 3.0;
 
 /// What the user chose in Settings, kept by the caller between runs.
-/// Brightness and screen off are the launcher's, not these
-/// ([`App::brightness`], [`App::screen_off_s`]); a file that still has
-/// them, from before, has them ignored.
+/// Brightness, screen off and sounds are the launcher's, not these
+/// ([`App::brightness`], [`App::screen_off_s`], [`App::ring_sounds`]); a
+/// file that still has them, from before, has them ignored.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     /// Whether the small "Click to ..." hints are shown.
@@ -219,13 +217,11 @@ pub struct Settings {
     pub idle_s: Option<u64>,
     /// A 24-hour clock rather than 12-hour.
     pub clock24: bool,
-    /// Ticks for the ring and click (Sound).
-    pub sounds: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { hints: true, idle_s: Some(60), clock24: false, sounds: true }
+        Settings { hints: true, idle_s: Some(60), clock24: false }
     }
 }
 
@@ -245,14 +241,11 @@ impl Settings {
         if let Some(c) = v.get("clock24").and_then(Value::as_bool) {
             s.clock24 = c;
         }
-        if let Some(on) = v.get("sounds").and_then(Value::as_bool) {
-            s.sounds = on;
-        }
         s
     }
 
     pub fn to_json(&self) -> Value {
-        json!({"hints": self.hints, "idle_s": self.idle_s, "clock24": self.clock24, "sounds": self.sounds})
+        json!({"hints": self.hints, "idle_s": self.idle_s, "clock24": self.clock24})
     }
 
     /// The idle delay after this one, round IDLE_CHOICES.
@@ -364,6 +357,8 @@ pub struct App {
     pub brightness: f32,
     /// The launcher's screen-off delay in seconds; None for never.
     pub screen_off_s: Option<u64>,
+    /// Ticks for the ring and click (Sound): the launcher's Sounds.
+    pub ring_sounds: bool,
     /// Sounds for the front end to play, taken with take_sounds.
     sounds: Vec<Sound>,
     /// A turn past an end of the Controls list: its direction (-1 left, 1
@@ -545,6 +540,7 @@ impl App {
             owns_backlight: true,
             brightness: 1.0,
             screen_off_s: Some(nest_ui::env::SCREEN_OFF_DEFAULT_S),
+            ring_sounds: true,
             sounds: Vec::new(),
             bump: None,
             clock: Clock::default(),
@@ -737,7 +733,7 @@ impl App {
         let only_wakes = self.idle || (self.waking && matches!(ev, Event::Up | Event::Click | Event::Hold));
         let before = self.feel();
         let sets = self.handle_input(ev, now_ms);
-        if self.settings.sounds && !only_wakes {
+        if self.ring_sounds && !only_wakes {
             match ev {
                 Event::Turn(_) => self.sounds.push(if self.feel() != before { Sound::Tick } else { Sound::End }),
                 Event::Click => self.sounds.push(Sound::Click),
@@ -833,7 +829,6 @@ impl App {
                     Event::Click => match self.settings_rows().get(focus).copied().unwrap_or(SettingsRow::Back) {
                         SettingsRow::Hints => self.settings.hints = !self.settings.hints,
                         SettingsRow::Idle => self.settings.idle_s = self.settings.next_idle(),
-                        SettingsRow::Sounds => self.settings.sounds = !self.settings.sounds,
                         SettingsRow::Clock => self.settings.clock24 = !self.settings.clock24,
                         SettingsRow::Core => self.choose_core = true,
                         SettingsRow::Network => self.mode = Mode::Network,

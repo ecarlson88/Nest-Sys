@@ -419,12 +419,13 @@ mod sim {
     }
 }
 
-/// config with what the launcher hands every app: its time zone (`TZ`) and
-/// screen-off delay (`NEST_SCREEN_OFF`). Its brightness is read from the
-/// backlight on the unit.
+/// config with what the launcher hands every app: its time zone (`TZ`),
+/// screen-off delay (`NEST_SCREEN_OFF`) and Sounds (`NEST_SOUNDS`). Its
+/// brightness is read from the backlight on the unit.
 fn from_launcher(mut config: qsys::runner::Config) -> qsys::runner::Config {
     config.zone = nest_ui::env::zone_from_env();
     config.screen_off_s = nest_ui::env::screen_off_from_env();
+    config.sounds = nest_ui::env::sounds_from_env();
     config
 }
 

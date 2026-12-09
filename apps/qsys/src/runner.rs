@@ -61,6 +61,8 @@ pub struct Config {
     pub screen_off_s: Option<u64>,
     /// The launcher's time zone (`TZ`), for the home screen's clock.
     pub zone: Zone,
+    /// The launcher's Sounds: ticks for the ring and click (`NEST_SOUNDS`).
+    pub sounds: bool,
     /// What leaving by a long hold goes back to, said on the way out.
     pub leaving: String,
 }
@@ -79,6 +81,7 @@ impl Config {
             brightness: 1.0,
             screen_off_s: Some(nest_ui::env::SCREEN_OFF_DEFAULT_S),
             zone: Zone::utc(),
+            sounds: true,
             leaving: "Back to the thermostat".to_owned(),
         }
     }
@@ -614,7 +617,7 @@ impl Runner {
             };
             let before = link.view();
             link.handle(ev, t);
-            if self.saved.sounds {
+            if self.config.sounds {
                 use crate::app::Sound;
                 match ev {
                     Event::Turn(_) if matches!(before, View::List { .. } | View::Name { .. } | View::Pin { .. }) => {
@@ -833,6 +836,7 @@ impl Runner {
                 s.app.owns_backlight = self.config.backlight;
                 s.app.brightness = self.config.brightness;
                 s.app.screen_off_s = self.config.screen_off_s;
+                s.app.ring_sounds = self.config.sounds;
                 if let Some(name) = &self.last_screen {
                     if let Some(i) = s.app.screens.iter().position(|sc| &sc.component.name == name) {
                         s.app.screen = i;

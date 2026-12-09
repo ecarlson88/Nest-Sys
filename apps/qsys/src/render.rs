@@ -282,7 +282,6 @@ fn settings_row(app: &App, row: SettingsRow) -> String {
                 Some(n) => format!("{n} s"),
             }
         ),
-        SettingsRow::Sounds => format!("Sounds: {}", if s.sounds { "On" } else { "Off" }),
         SettingsRow::Clock => format!("Clock: {}", if s.clock24 { "24-hour" } else { "12-hour" }),
         SettingsRow::Core => format!("Core: {}", app.core.as_deref().unwrap_or_default()),
         SettingsRow::Network => "Network".into(),

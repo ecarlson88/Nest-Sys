@@ -65,6 +65,9 @@ pub struct State {
     pub tz_found: Option<Found>,
     /// Get apps offers betas too: of an app's stable and beta, the newer.
     pub beta: bool,
+    /// The ring and click make sounds, here and in every app
+    /// (`NEST_SOUNDS`); an app's alerts sound either way.
+    pub sounds: bool,
 }
 
 impl Default for State {
@@ -77,6 +80,7 @@ impl Default for State {
             tz: None,
             tz_found: None,
             beta: false,
+            sounds: true,
         }
     }
 }
@@ -102,6 +106,7 @@ impl State {
         s.tz = v.get("tz").and_then(Value::as_str).filter(|n| zones::rule_of(n).is_some()).map(str::to_owned);
         s.tz_found = v.get("tz_found").and_then(found_of);
         s.beta = v.get("beta").and_then(Value::as_bool).unwrap_or(false);
+        s.sounds = v.get("sounds").and_then(Value::as_bool).unwrap_or(true);
         s
     }
 
@@ -125,6 +130,9 @@ impl State {
         if self.beta {
             v["beta"] = json!(true);
         }
+        if !self.sounds {
+            v["sounds"] = json!(false);
+        }
         if let Some(f) = &self.tz_found {
             v["tz_found"] = json!({ "name": f.name, "rule": f.rule, "from": f.from.key() });
         }
@@ -141,7 +149,8 @@ impl State {
         time::resolve(self.tz.as_deref(), self.tz_found.as_ref())
     }
 
-    /// What every app is started with: the zone and the screen-off.
+    /// What every app is started with: the zone, the screen-off and the
+    /// sounds.
     pub fn app_env(&self) -> Vec<(&'static str, String)> {
         let zone = self.zone();
         let screen_off = match self.screen_off {
@@ -151,6 +160,7 @@ impl State {
         let mut env = vec![
             ("TZ", zone.as_ref().map_or_else(|| "UTC0".to_owned(), |z| z.rule.clone())),
             ("NEST_SCREEN_OFF", screen_off),
+            ("NEST_SOUNDS", if self.sounds { "on" } else { "off" }.to_owned()),
         ];
         if let Some(name) = zone.and_then(|z| z.name) {
             env.push(("NEST_TZ_NAME", name));
@@ -247,6 +257,16 @@ mod tests {
         assert!(!plain.iter().any(|(k, _)| *k == "NEST_TZ_NAME"));
         let never = State { screen_off: ScreenOff::Never, ..State::default() };
         assert!(never.app_env().contains(&("NEST_SCREEN_OFF", "never".into())));
+    }
+
+    #[test]
+    fn sounds_round_trip_and_feed_the_env() {
+        let path = file("sounds");
+        assert!(State::default().app_env().contains(&("NEST_SOUNDS", "on".into())));
+        let quiet = State { sounds: false, ..State::default() };
+        quiet.save(&path).unwrap();
+        assert_eq!(State::load(&path), quiet);
+        assert!(quiet.app_env().contains(&("NEST_SOUNDS", "off".into())));
     }
 
     #[test]

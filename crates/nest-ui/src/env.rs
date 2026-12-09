@@ -1,6 +1,7 @@
 //! What the launcher hands every app it starts, in the environment: its
-//! time zone (`TZ`, `NEST_TZ_NAME`) and how soon its screen goes off
-//! (`NEST_SCREEN_OFF`). Apps follow these unless their purpose calls for
+//! time zone (`TZ`, `NEST_TZ_NAME`), how soon its screen goes off
+//! (`NEST_SCREEN_OFF`) and whether the ring and click make sounds
+//! (`NEST_SOUNDS`). Apps follow these unless their purpose calls for
 //! something else (tools/launcher/APPS.md).
 
 use crate::clock::Zone;
@@ -16,6 +17,16 @@ pub fn screen_off_s(value: Option<&str>) -> Option<u64> {
         Some(v) => Some(v.parse().ok().filter(|&s| s > 0).unwrap_or(SCREEN_OFF_DEFAULT_S)),
         None => Some(SCREEN_OFF_DEFAULT_S),
     }
+}
+
+/// Whether the ring and click make sounds, from `NEST_SOUNDS`'s value:
+/// only `off` turns them off. Alerts (a timer's chime) are not these.
+pub fn sounds(value: Option<&str>) -> bool {
+    value != Some("off")
+}
+
+pub fn sounds_from_env() -> bool {
+    sounds(std::env::var("NEST_SOUNDS").ok().as_deref())
 }
 
 /// The zone from `TZ`'s value: UTC when unset or malformed.
@@ -46,6 +57,14 @@ mod tests {
         assert_eq!(screen_off_s(Some("never")), None);
         for v in [None, Some(""), Some("0"), Some("-5"), Some("soon")] {
             assert_eq!(screen_off_s(v), Some(60), "{v:?}");
+        }
+    }
+
+    #[test]
+    fn sounds_values() {
+        assert!(!sounds(Some("off")));
+        for v in [None, Some("on"), Some(""), Some("loud")] {
+            assert!(sounds(v), "{v:?}");
         }
     }
 

@@ -481,6 +481,19 @@ impl Default for Tones {
 }
 
 impl Tones {
+    /// No sound for any.
+    pub const SILENT: Tones = Tones { tick: None, click: None, end: None };
+
+    /// The defaults, or none when the launcher's Sounds is off
+    /// (`NEST_SOUNDS`). Alerts are played as tones of their own, not these.
+    pub fn from_env() -> Tones {
+        if crate::env::sounds_from_env() {
+            Tones::default()
+        } else {
+            Tones::SILENT
+        }
+    }
+
     pub fn of(&self, sound: crate::Sound) -> Option<Tone> {
         match sound {
             crate::Sound::Tick => self.tick,
