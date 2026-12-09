@@ -81,14 +81,14 @@ mod tests {
     }
 
     #[test]
-    fn art_is_340_across_with_the_ring_peeking() {
+    fn art_is_350_across_with_the_ring_peeking() {
         let c = render(&simple_app(20_000), None, 0);
-        let (x, y) = around_art(173.0, 18.0);
+        let (x, y) = around_art(178.0, 18.0);
         assert_eq!(c.get(x, y), GREEN, "the ring shows past the art at 10%");
-        let (x, y) = around_art(173.0, 180.0);
+        let (x, y) = around_art(178.0, 180.0);
         assert_eq!(c.get(x, y), BG, "and not where the track has not got to");
         assert_eq!(c.get(240, 100), 0xffffff, "the art reaches near the top");
-        assert_eq!(c.get(240 + 165, 240), 0xffffff, "and its sides");
+        assert_eq!(c.get(240 + 172, 240), 0xffffff, "and its sides");
     }
 
     #[test]
