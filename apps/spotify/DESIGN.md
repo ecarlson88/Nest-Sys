@@ -151,7 +151,7 @@ As the approved mockup (v3), in face pixels on the 480 circle:
 - Tokens, codes, the verifier and the key never reach logs or pages. The Client
   ID is not secret and is filled into the form when one is saved.
 
-## Simple controls (proposed, 2026-12-08)
+## Simple controls (built, 2026-12-09)
 
 A second layout for the playing screen, chosen in the menu. The full layout
 stays as it is. Both use the same sign-in, polling, art and volume sending.
@@ -199,16 +199,17 @@ stepping between controls.
 3. **Chosen:** a setting, with Simple as its own small handling and drawing
    code beside the full layout.
 
-### Calls made here, for the builder to check
+### Calls made while building
 
 - The text stays on the art's bottom edge in every state; the gradient
-  fades with the art.
-- Fade timing (about 1 s for the icon) and the icon's size are for the
-  builder to tune in the simulator.
+  fades with the art. The rows sit at y 334 (artist) and 366 (track) so the
+  track name stays on the art.
+- The icon shows the state the click led to: pause bars when paused, a play
+  triangle when playing. It holds 600 ms and fades over 400 ms.
 - No sound on a ring turn when volume is unsupported.
-
-### Left to the builder
-
-How "Hold to exit" shows without the control row, and the icon fade's
-exact drawing. Check it in the simulator (`cargo run -p spotify`), then on a
-unit.
+- "Hold to exit" shows under the track, over the art's foot.
+- Art is decoded at 340 px; the full layout scales it to 212 when it draws.
+- The menu's list does not wrap, as the ring does not: nothing is drawn
+  above the first row.
+- In a browser the choice lasts the session (`-- --simple` starts with it);
+  on a unit it is saved to `settings.json`.

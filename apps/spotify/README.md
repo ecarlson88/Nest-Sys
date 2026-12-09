@@ -20,9 +20,18 @@ cargo run -p spotify     # then http://127.0.0.1:8480
 ```
 
 The mouse wheel turns the ring, and a click or Space is the click; hold Space
-to hold. `cargo run -p spotify -- --logo PATH` tries a PNG logo on the logo
+to hold. `-- --simple` starts with the simple controls (below). `cargo run -p spotify -- --logo PATH` tries a PNG logo on the logo
 screens, and `-- --setup` starts signed out to show the setup screen (its page
 is then on 127.0.0.1:8481).
+
+## Simple controls
+
+Hold the click, release, and pick **Controls: Simple** in the menu (the same
+row switches back). The playing screen then has big art with the artist and
+track on its foot: a click plays or pauses (the icon shows over the art for
+a moment), and the ring is always volume, doing nothing on a device that
+cannot set it. Hold still opens the menu, and a long hold leaves. The choice
+is saved as `settings.json` in the app's folder and kept by an update.
 
 ## The logo
 
@@ -80,8 +89,10 @@ volume against a real account (volume greys out on a phone, as Spotify says).
 The binary is about 2.1 MB and uses about 12 MB resident.
 
 Still to check, at low priority, in [#28](https://github.com/ecarlson88/Nest-Sys/issues/28):
-sign-in from iOS Safari, the poll and memory over a long run, and `APPS.md`'s
-"Before calling an app done".
+sign-in from iOS Safari, the poll and memory over a long run, the simple
+controls (only run in the simulator so far: whether the text on the art's
+foot reads well on the screen, and the memory of the larger art), and
+`APPS.md`'s "Before calling an app done".
 
 ## Building for the unit
 

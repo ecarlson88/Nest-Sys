@@ -3,7 +3,8 @@
 //!     cargo run -p spotify
 //!
 //! then open http://127.0.0.1:8480 (`-- --setup` starts signed out, to look at
-//! the setup screen, with its page on 127.0.0.1:8481). In a browser, the
+//! the setup screen, with its page on 127.0.0.1:8481; `-- --simple` starts with
+//! the simple controls, a choice a browser does not keep). In a browser, the
 //! simulator answers every request itself with one made-up track. On a unit,
 //! the launcher runs it, and the network thread answers once credentials are
 //! saved (credentials.json in the app's folder); without them it shows its
@@ -17,6 +18,7 @@ use spotify::http::SetupServer;
 use spotify::net::{Outcome, Reply, Request, Sent};
 use spotify::player::{Device, Playback, Track};
 use spotify::qr::Qr;
+use spotify::settings::{self, Controls};
 use spotify::worker::Worker;
 use spotify::{credentials, draw, screen_off};
 use std::net::Ipv4Addr;
@@ -333,11 +335,12 @@ fn load_logo(path: &std::path::Path) -> Option<nest_ui::canvas::Image> {
 }
 
 /// In a browser, on any computer; `logo` is a PNG to try on the logo screens.
-fn simulate(logo: Option<std::path::PathBuf>, setup_preview: bool) -> std::io::Result<()> {
+fn simulate(logo: Option<std::path::PathBuf>, setup_preview: bool, simple: bool) -> std::io::Result<()> {
     let mut server = nest_ui::sim::Server::bind("127.0.0.1:8480")?;
     println!("open http://127.0.0.1:8480");
     let start = std::time::Instant::now();
-    let mut run = Runner::new(App::new(!setup_preview, Some(screen_off::DEFAULT_MS), 0));
+    let controls = if simple { Controls::Simple } else { Controls::Full };
+    let mut run = Runner::new(App::new(!setup_preview, Some(screen_off::DEFAULT_MS), 0).with_controls(controls));
     run.logo = logo.as_deref().and_then(load_logo);
     let mut canned = Canned::new();
     let mut setup = Setup::default();
@@ -380,7 +383,8 @@ fn unit(dir: std::path::PathBuf) -> std::io::Result<()> {
     let start = std::time::Instant::now();
     // Signed in when the credentials are saved, by the setup page.
     let saved = credentials::load(&dir);
-    let mut run = Runner::new(App::new(saved.is_some(), screen_off::load(&screen_off::path(&dir)), 0));
+    let app = App::new(saved.is_some(), screen_off::load(&screen_off::path(&dir)), 0);
+    let mut run = Runner::new(app.with_controls(settings::load(&dir)));
     let spawn = |c| Worker::spawn(spotify::client::Client::new(spotify::client::Endpoints::spotify()), c, dir.clone());
     let mut backend = saved.map(spawn);
     let network = Network { dir: dir.clone() };
@@ -403,6 +407,12 @@ fn unit(dir: std::path::PathBuf) -> std::io::Result<()> {
         if run.setup != setup.view {
             run.setup = setup.view.clone();
             run.last = None;
+        }
+        // A change in the menu is kept for the next time.
+        if let Some(controls) = run.front.app.take_controls_to_save() {
+            if let Err(e) = settings::save(&dir, controls) {
+                eprintln!("spotify: {}: {e}", settings::FILE);
+            }
         }
         let l = run.front.app.light(now);
         if light != Some(l) {
@@ -442,7 +452,7 @@ fn main() -> std::io::Result<()> {
     }
     let args: Vec<String> = std::env::args().collect();
     let logo = args.iter().position(|a| a == "--logo").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
-    simulate(logo, args.iter().any(|a| a == "--setup"))
+    simulate(logo, args.iter().any(|a| a == "--setup"), args.iter().any(|a| a == "--simple"))
 }
 
 #[cfg(test)]
