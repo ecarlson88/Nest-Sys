@@ -1,0 +1,21 @@
+[package]
+name = "qsys"
+version = "0.1.0"
+edition.workspace = true
+description = "The Nest as a Q-SYS control surface: a QRC client that finds a design's NEST_ components, and the round screen that shows one per screen, driven by the ring and its click"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "qsys"
+path = "src/main.rs"
+
+[dependencies]
+nest-ui = { path = "../../crates/nest-ui" }
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+
+# Asking for the Cores' announcements (src/qrc/discover.rs).
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"

@@ -1,9 +1,9 @@
-//! Which Core to connect to (surface::link), rule by rule
+//! Which Core to connect to (qsys::link), rule by rule
 //! (apps/qsys/DISCOVERY.md).
 
-use qsys::discover::{Announced, Core};
-use surface::input::Event::{self, *};
-use surface::link::{load, save, Failed, Link, Saved, Target, View, DELETE, DONE};
+use qsys::input::Event::{self, *};
+use qsys::link::{load, save, Failed, Link, Saved, Target, View, DELETE, DONE};
+use qsys::qrc::discover::{Announced, Core};
 
 fn core(name: &str, addr: &str) -> Core {
     let said = Announced {

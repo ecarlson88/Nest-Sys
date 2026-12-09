@@ -1,14 +1,6 @@
 [workspace]
 resolver = "2"
-members = [
-  "apps/pomodoro",
-  "apps/qsys/qsys",
-  "apps/qsys/surface",
-  "apps/spotify",
-  "apps/timer",
-  "crates/launcher",
-  "crates/nest-ui",
-]
+members = ["apps/pomodoro", "apps/qsys", "apps/spotify", "apps/timer", "crates/launcher", "crates/nest-ui"]
 
 [workspace.package]
 edition = "2021"

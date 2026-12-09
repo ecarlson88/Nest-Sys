@@ -1,22 +1,23 @@
-//! The control surface on the unit itself: the framebuffer and the ring in
-//! place of the simulator's browser page.
+//! The Q-SYS app: the unit's own screen and ring when the launcher runs it
+//! (NEST_APP_DIR set), else the simulator, in a browser.
 //!
-//!     nest-surface [CORE_HOST] [--config DIR/config.json]
+//! On the unit:
+//!
+//!     qsys [CORE_HOST] [--config DIR/config.json]
 //!         [--port 1710] [--user U --password P] [--prefix NEST_]
 //!         [--settings DIR/settings.json]
-//!         [--fb /dev/fb0] [--input /dev/input]
-//!     nest-surface --diag [--fb /dev/fb0] [--input /dev/input]
+//!         [--fb /dev/fb0] [--input /dev/input] [--no-backlight]
+//!     qsys --diag [--fb /dev/fb0] [--input /dev/input]
 //!
-//! DIR is the app's folder when the launcher runs it (NEST_APP_DIR,
-//! /media/data/apps/qsys), else /media/data/nest-surface. Under the
-//! launcher a long hold on the Controls list quits back to its list.
+//! DIR is the app's folder, NEST_APP_DIR (/media/data/apps/qsys when
+//! --diag is run by hand). A long hold on the Controls list quits back to
+//! the launcher's list.
 //!
-//! --no-backlight leaves the backlight alone: the launcher passes it when
-//! nlclient keeps running behind the surface (its screen hand-over), since
-//! nlclient lights the display at its own brightness every 2 s.
+//! --no-backlight leaves the backlight alone, for running it by hand while
+//! nlclient keeps the display lit at its own brightness.
 //!
 //! With no Core's address given, Cores are looked for on the network and
-//! chosen on the screen (surface::link). An address and the rest come from
+//! chosen on the screen (qsys::link). An address and the rest come from
 //! the config file, a JSON
 //! object {"core": "192.168.1.20", "port": 1710, "user": "...",
 //! "password": "...", "prefix": "NEST_"}; options given override it. It
@@ -29,8 +30,21 @@
 //!
 //! --diag needs no Core: it prints what the framebuffer, backlight and
 //! input devices report, shows a test pattern through the same panel path
-//! as the screen (surface::diag) and times it, then logs and counts every
+//! as the screen (qsys::diag) and times it, then logs and counts every
 //! turn of the ring and press of the click until stopped.
+//!
+//! The simulator, against a Core or Designer's emulation, or looking for
+//! one on the network: the mouse wheel or the arrow keys turn the ring, a
+//! mouse button or the space bar is the click.
+//!
+//!     cargo run -p qsys -- [CORE_HOST] [--port 1710]
+//!         [--user U --password P] [--prefix NEST_] [--listen 127.0.0.1:8480]
+//!         [--settings qsys-settings.json]
+//!
+//! then open http://127.0.0.1:8480. Settings chosen on the screen are kept
+//! in the --settings file. When the Core goes away (Designer leaving
+//! emulation, say), it shows "Connecting…" and tries again every two
+//! seconds, discovering the design afresh when it is back.
 
 use std::process::ExitCode;
 
@@ -41,20 +55,20 @@ mod unit {
 
     use std::time::Instant;
 
-    use serde_json::Value;
-    use surface::canvas::{Canvas, FACE};
-    use surface::device::{
+    use qsys::canvas::{Canvas, FACE};
+    use qsys::device::{
         describe, describe_backlights, stop_flag, Backlight, Beeper, Console, Framebuffer, Inputs, Tone, Tones,
     };
-    use surface::diag::Diag;
-    use surface::input::{Button, Event};
-    use surface::runner::{Config, Input, Runner};
+    use qsys::diag::Diag;
+    use qsys::input::{Button, Event};
+    use qsys::runner::{Config, Input, Runner};
+    use serde_json::Value;
 
-    /// Where the config and Settings files are when not run as an app.
-    const DATA: &str = "/media/data/nest-surface";
+    /// The app's folder on the unit, for --diag run by hand.
+    const DATA: &str = "/media/data/apps/qsys";
 
-    /// The folder of the config and Settings files: the app's, when the
-    /// launcher runs it (`app_dir` from NEST_APP_DIR), else DATA.
+    /// The folder of the config and Settings files: the app's, from
+    /// NEST_APP_DIR (`app_dir`), else DATA.
     pub fn data_dir(app_dir: Option<&str>) -> String {
         app_dir.filter(|d| !d.is_empty()).unwrap_or(DATA).trim_end_matches('/').to_owned()
     }
@@ -173,13 +187,13 @@ mod unit {
         // was there is put back on the way out.
         let mut backlight = if a.backlight { Backlight::open() } else { None };
         if !a.backlight {
-            println!("nest-surface: leaving the backlight to nlclient");
+            println!("qsys: leaving the backlight to nlclient");
         }
         let mut fb = Framebuffer::open(&a.fb).map_err(|e| at(&a.fb, e))?;
         let _console = Console::graphics();
         let mut inputs = Inputs::open(&a.input).map_err(|e| at(&a.input, e))?;
         let host = if a.config.host.is_empty() { "to be found" } else { &a.config.host };
-        println!("nest-surface: {:?} panel, Core {host}:{}", fb.panel(), a.config.port);
+        println!("qsys: {:?} panel, Core {host}:{}", fb.panel(), a.config.port);
         let beeper = Beeper::open();
         let mut runner = Runner::new(a.config);
         let mut checked = Instant::now();
@@ -198,7 +212,7 @@ mod unit {
                 }
             }
             if runner.quit() {
-                println!("nest-surface: left by a long hold");
+                println!("qsys: left by a long hold");
                 runner.draw_exiting();
                 fb.show(&runner.canvas);
                 fb.keep_shown();
@@ -233,7 +247,7 @@ mod unit {
 
     fn diag(a: Args) -> std::io::Result<()> {
         let stop = stop_flag();
-        println!("nest-surface --diag, version {}", env!("CARGO_PKG_VERSION"));
+        println!("qsys --diag, version {}", env!("CARGO_PKG_VERSION"));
         let beeper = Beeper::open();
         let t = &a.tones;
         let say = |tone: Option<Tone>| tone.map_or("none".to_owned(), |t| format!("{} Hz {} ms", t.hz, t.ms));
@@ -344,28 +358,90 @@ mod unit {
     }
 }
 
-#[cfg(target_os = "linux")]
-fn main() -> ExitCode {
-    let args = match unit::parse() {
-        Ok(a) => a,
-        Err(e) => {
-            eprintln!("nest-surface: {e}");
-            return ExitCode::from(2);
+/// The simulator: the screen in a browser in place of the unit's display.
+mod sim {
+    use std::time::Duration;
+
+    use nest_ui::sim::Server;
+    use qsys::runner::{Config, Runner};
+
+    pub struct Args {
+        config: Config,
+        listen: String,
+    }
+
+    pub fn parse() -> Result<Args, String> {
+        let mut a = Args { config: Config::new("", "qsys-settings.json"), listen: "127.0.0.1:8480".into() };
+        let mut it = std::env::args().skip(1);
+        while let Some(arg) = it.next() {
+            let mut value = || it.next().ok_or(format!("{arg} needs a value"));
+            if a.config.option(&arg, &mut value)? {
+                continue;
+            }
+            match arg.as_str() {
+                "--listen" => a.listen = value()?,
+                s if s.starts_with('-') => return Err(format!("unknown option {s}")),
+                s => a.config.host = s.into(),
+            }
         }
-    };
-    match unit::run(args) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("nest-surface: {e}");
-            ExitCode::from(1)
+        Ok(a)
+    }
+
+    pub fn run(a: Args) -> std::io::Result<()> {
+        let mut server = Server::bind(&a.listen)?;
+        println!("open http://{}", a.listen);
+        let mut runner = Runner::new(a.config);
+        loop {
+            for input in server.poll() {
+                runner.input(input);
+            }
+            if runner.step() {
+                server.show(&runner.canvas);
+            }
+            std::thread::sleep(Duration::from_millis(15));
         }
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+/// Whether to run on the unit's screen: the launcher says where the app's
+/// folder is, and only it does; --diag is the unit's too.
+#[cfg(target_os = "linux")]
+fn on_unit() -> bool {
+    std::env::var_os("NEST_APP_DIR").is_some_and(|d| !d.is_empty()) || std::env::args().any(|a| a == "--diag")
+}
+
 fn main() -> ExitCode {
-    eprintln!("nest-surface runs on the unit; on a computer, use the simulator (sim)");
-    ExitCode::from(2)
+    #[cfg(target_os = "linux")]
+    if on_unit() {
+        let args = match unit::parse() {
+            Ok(a) => a,
+            Err(e) => {
+                eprintln!("qsys: {e}");
+                return ExitCode::from(2);
+            }
+        };
+        return match unit::run(args) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("qsys: {e}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    let args = match sim::parse() {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("qsys: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    match sim::run(args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("qsys: {e}");
+            ExitCode::from(2)
+        }
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -373,9 +449,9 @@ mod tests {
     use super::unit::data_dir;
 
     #[test]
-    fn keeps_its_files_in_the_app_folder_under_the_launcher() {
+    fn keeps_its_files_in_the_app_folder() {
         assert_eq!(data_dir(Some("/media/data/apps/qsys/")), "/media/data/apps/qsys");
-        assert_eq!(data_dir(None), "/media/data/nest-surface");
-        assert_eq!(data_dir(Some("")), "/media/data/nest-surface");
+        assert_eq!(data_dir(None), "/media/data/apps/qsys");
+        assert_eq!(data_dir(Some("")), "/media/data/apps/qsys");
     }
 }

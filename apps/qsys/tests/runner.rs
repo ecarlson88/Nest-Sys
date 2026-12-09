@@ -1,4 +1,4 @@
-//! The runner against a fake Core (qsys's own, apps/qsys/qsys/tests/mock):
+//! The runner against a fake Core (tests/mock):
 //! connecting, losing the Core and coming back, keeping the settings, and
 //! never holding up the ring while the network is slow.
 
@@ -11,10 +11,10 @@ use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use mock::{MockCore, Wrong};
-use qsys::discover::{parse, Announced};
-use surface::app::{Mode, SettingsRow};
-use surface::link::{self, Saved, View, DONE};
-use surface::runner::{load_settings, Config, Input, Runner};
+use qsys::app::{Mode, SettingsRow};
+use qsys::link::{self, Saved, View, DONE};
+use qsys::qrc::discover::{parse, Announced};
+use qsys::runner::{load_settings, Config, Input, Runner};
 
 /// A settings file of the test's own, gone before it starts.
 fn settings_file(name: &str) -> PathBuf {
@@ -52,7 +52,7 @@ fn inputs(r: &mut Runner, inputs: &[Input]) {
 fn hold(r: &mut Runner) {
     r.input(Input::Down);
     r.step();
-    std::thread::sleep(Duration::from_millis(surface::input::HOLD_MS + 50));
+    std::thread::sleep(Duration::from_millis(qsys::input::HOLD_MS + 50));
     r.step();
     r.input(Input::Up);
     r.step();
@@ -182,7 +182,7 @@ fn turning_a_level_does_not_wait_on_a_slow_core() {
 
 /// A pixel at the top of the edge, where a hold's exit arc fills first.
 fn top_edge(r: &Runner) -> u32 {
-    r.canvas.get(surface::canvas::FACE / 2 + 6, 20)
+    r.canvas.get(qsys::canvas::FACE / 2 + 6, 20)
 }
 
 /// A port nothing listens on.
@@ -206,7 +206,7 @@ fn a_hold_while_connecting_fills_the_exit_arc_and_leaves() {
     assert_eq!(top_edge(&r), 0);
     r.input(Input::Down);
     r.step();
-    std::thread::sleep(Duration::from_millis(surface::input::HOLD_MS + 50));
+    std::thread::sleep(Duration::from_millis(qsys::input::HOLD_MS + 50));
     r.step();
     std::thread::sleep(Duration::from_millis(400));
     r.step();
@@ -220,7 +220,7 @@ fn letting_go_while_connecting_clears_the_exit_arc() {
     let mut r = runner(closed_port(), &settings_file("exit-let-go"));
     r.input(Input::Down);
     r.step();
-    std::thread::sleep(Duration::from_millis(surface::input::HOLD_MS + 50));
+    std::thread::sleep(Duration::from_millis(qsys::input::HOLD_MS + 50));
     r.step();
     std::thread::sleep(Duration::from_millis(400));
     r.step();
@@ -231,7 +231,7 @@ fn letting_go_while_connecting_clears_the_exit_arc() {
     assert!(!r.quit());
 }
 
-// With no Core configured: found, chosen and logged in to (surface::link),
+// With no Core configured: found, chosen and logged in to (qsys::link),
 // what is announced coming from the test.
 
 fn announced(name: &str) -> (Announced, IpAddr) {
@@ -401,7 +401,7 @@ fn another_is_chosen_from_settings() {
         hold(r);
         // To the list's end, Settings, and in; then to the Core row.
         for _ in 0..40 {
-            if r.app().unwrap().mode == (Mode::Menu { focus: surface::app::SETTINGS }) {
+            if r.app().unwrap().mode == (Mode::Menu { focus: qsys::app::SETTINGS }) {
                 break;
             }
             inputs(r, &[Input::Turn(2)]);
@@ -516,11 +516,11 @@ fn a_hold_leaves_from_every_page() {
 
 #[test]
 fn every_page_of_finding_the_core_draws_and_a_pin_does_not_show() {
-    use surface::canvas::{Canvas, FACE};
-    use surface::link::Row;
+    use qsys::canvas::{Canvas, FACE};
+    use qsys::link::Row;
     let mut c = Canvas::new(FACE);
     let mut draw = |v: &View| {
-        surface::render::Renderer::new().link(v, "", &mut c, 0);
+        qsys::render::Renderer::new().link(v, "", &mut c, 0);
         assert!(c.get(1, 1) == 0, "round");
         c.to_png()
     };

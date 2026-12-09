@@ -3,7 +3,7 @@
 //! drum, levels as an edge arc. A [`Renderer`] keeps where they have got to
 //! between frames; [`render`] draws one still frame.
 
-use qsys::{Control, Widget};
+use crate::qrc::{Control, Widget};
 use serde_json::Value;
 
 use std::cell::Cell;

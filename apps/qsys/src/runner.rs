@@ -17,9 +17,9 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::qrc::discover::{listen, Announced, Heard};
+use crate::qrc::{Change, Client, Qrc, Transport, DEFAULT_PORT, PREFIX};
 use chrono::{Datelike, Timelike};
-use qsys::discover::{listen, Announced, Heard};
-use qsys::{Change, Client, Qrc, Transport, DEFAULT_PORT, PREFIX};
 use serde_json::Value;
 
 use crate::app::{App, Clock, Set, Settings};
@@ -198,8 +198,8 @@ enum Step {
     },
 }
 
-fn failed(e: &qsys::Error, step: Step) -> Failed {
-    use qsys::Error::Rpc;
+fn failed(e: &crate::qrc::Error, step: Step) -> Failed {
+    use crate::qrc::Error::Rpc;
     match (e, step) {
         (Rpc { code: -32604, .. }, _) => Failed::Standby,
         (Rpc { .. }, Step::LoggingIn) | (Rpc { code: 10, .. }, Step::After { login: true }) => Failed::Refused,
@@ -259,8 +259,8 @@ fn connect(c: &Config, host: &str, login: Option<(String, String)>) -> Result<Se
 
 /// Whether an error means the connection is gone (rather than the Core
 /// refusing one request).
-fn lost(e: &qsys::Error) -> bool {
-    !matches!(e, qsys::Error::Rpc { .. })
+fn lost(e: &crate::qrc::Error) -> bool {
+    !matches!(e, crate::qrc::Error::Rpc { .. })
 }
 
 /// The Core's thread: sends the values it is given (the latest of each
@@ -270,7 +270,7 @@ fn lost(e: &qsys::Error) -> bool {
 fn talk(mut q: Qrc<TcpStream>, to_send: Receiver<Vec<Set>>, report: Sender<Report>) {
     let mut last_poll = Instant::now() - POLL_EVERY;
     let mut last_noop = Instant::now();
-    let result: qsys::Result<()> = (|| loop {
+    let result: crate::qrc::Result<()> = (|| loop {
         let mut pending: BTreeMap<(String, String), Set> = BTreeMap::new();
         match to_send.recv_timeout(POLL_EVERY.saturating_sub(last_poll.elapsed())) {
             Ok(sets) => {

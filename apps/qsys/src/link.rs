@@ -10,7 +10,7 @@
 use std::io::{self, Write};
 use std::net::IpAddr;
 
-use qsys::discover::Core;
+use crate::qrc::discover::Core;
 use serde_json::{json, Value};
 
 use crate::input::Event;

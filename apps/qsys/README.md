@@ -9,7 +9,7 @@ only. The launcher it runs under, and how to build other apps for it, is
   lists the `NEST_*` Named Components and the widget each control would get.
 - `mock_qrc_server.py`: a fake Core for testing offline. Its replies are
   **assumptions**; passing against it proves the script's logic only.
-- The Rust client in `apps/qsys/qsys` does the same discovery:
+- The app's Rust client (`src/qrc/`) does the same discovery:
   `cargo run -p qsys --example discover -- HOST [same options]`.
 
 ## Testing against Designer emulation
@@ -69,15 +69,15 @@ python3 qrc_discover.py 127.0.0.1 --port 11710 --watch 5
 
 ## The screen, simulated
 
-`apps/qsys/surface` is the Nest's screen: one screen per `NEST_` component.
-Its simulator runs it against a Core or Designer's emulation and shows the
+The app, `apps/qsys`, is the Nest's screen: one screen per `NEST_` component.
+Run on a computer, it is the simulator: it runs the screen against a Core or Designer's emulation and shows the
 round face in a browser.
 
 You need Rust (<https://rustup.rs>). From the repository root, with Designer
 emulating:
 
 ```sh
-cargo run --release -p surface --bin sim -- 127.0.0.1
+cargo run --release -p qsys -- 127.0.0.1
 ```
 
 (Without an address it looks for Cores, as the unit does; on a PC where
@@ -159,7 +159,7 @@ Settings' **Sounds** turns them off. Their pitch and length are set in
   click opens the list to choose another), **Network** (the Core's
   address, this unit's IP, the design and the Core's state; click to go
   back) and **Back to Controls**. A hold also goes back. The simulator keeps
-  settings in `surface-settings.json` (`--settings PATH` to move it); it
+  settings in `qsys-settings.json` (`--settings PATH` to move it); it
   has no backlight, so dimming and screen off show only on the unit, which
   logs it if anything else (nlclient) changes the backlight while it runs.
 
@@ -200,56 +200,55 @@ minutes. Options: `--port`, `--user`/`--password`, `--prefix`,
 
 ## On the unit
 
-`nest-surface` is the same screen on the unit's own display and ring. It
-runs as the launcher's Q-SYS app, at boot, in place of the thermostat:
+The same program, `qsys`, is the screen on the unit's own display and ring,
+run by the launcher as its Q-SYS app (with `NEST_APP_DIR` set; without it,
+it is the simulator). On a unit with the launcher
+([BOOT.md](../../tools/launcher/BOOT.md); **nlclient does not run after
+this: the unit is no thermostat**):
 
-1. Put the launcher on a rooted gen 3 with SSH, once
-   ([BOOT.md](../../tools/launcher/BOOT.md)), and reboot it. **nlclient does not run
-   after this: the unit is no thermostat.**
+1. Install it from **Get apps** on the unit. CI publishes a beta from
+   `main` whenever the app changes
+   ([AUTOPUBLISH.md](../../tools/launcher/AUTOPUBLISH.md)). To put on a
+   build of your own instead:
 
    ```sh
    export SSH_OPTS="-i $HOME/.ssh/unfr0zen -o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa"
-   sh crates/launcher/build-unit.sh
-   sh crates/launcher/install-unit.sh UNIT_ADDRESS
+   sh crates/launcher/build-unit.sh qsys qsys
+   cargo run -p launcher --bin nest-app -- pack apps/qsys/package --program build/qsys-armv7 -o build/qsys.nestapp
+   cargo run -p launcher --bin nest-app -- install UNIT_ADDRESS build/qsys.nestapp
    ```
 
-2. Put the app on it (with zig and cargo-zigbuild as `BUILDING.md` says, or
-   with Rust alone); [APPS.md](../../tools/launcher/APPS.md) says when the launcher has
-   to be restarted:
-
-   ```sh
-   sh apps/qsys/surface/build-unit.sh
-   sh crates/launcher/install-app.sh UNIT_ADDRESS apps/qsys/package build/nest-surface-armv7
-   ```
-
-3. It looks for Cores. For one on another VLAN, give its address:
+2. It looks for Cores. For one on another VLAN, give its address:
 
    ```sh
    echo '{"core": "CORE_ADDRESS"}' | ssh $SSH_OPTS root@UNIT_ADDRESS "cat > /media/data/apps/qsys/config.json"
    ```
 
 A long hold on the Controls list quits back to the launcher's list. Its
-output is in `/tmp/nest-launcher.log`. A new version is put in place
-by step 2 again.
+output is in `/tmp/nest-launcher.log`. A new version comes from Get apps,
+or from step 1 again.
 
-The older way, beside a running thermostat (last tried 2026-11-15; not since
-the changes after it): `apps/qsys/surface/build-unit.sh`, `apps/qsys/surface/install-unit.sh
-UNIT CORE`, then on the unit `sh /media/data/nest-surface/nest-surface.sh`. It
-takes the screen through nlclient's hand-over, or with `--exclusive` stops
-nlclient meanwhile; during the hand-over nlclient has the backlight, so
-Settings hides Brightness and Screen off. Ctrl-C, SIGTERM or a long hold on
-the Controls list stops it. **Do not use it on a unit that boots into the
-launcher:** its `--exclusive` starts nlclient again afterwards.
+`package/` is the folder `nest-app pack` takes: `app.json`, and `icon.png`,
+Q-SYS's own blue mark at 256x256 on a transparent background, from
+qsys.com (a personal, non-commercial project; see the root README's
+"Disclaimers").
 
-`/media/data/nest-surface/config.json` (or, as an app,
-`/media/data/apps/qsys/config.json`) holds the Core's address:
+An install keeps what is in the app's folder, `/media/data/apps/qsys/`:
+`config.json`, `settings.json` and `core.json` stay. The app was once
+`nest-surface`, put on by hand (`install-app.sh`): installing the package
+takes its place, and `/media/scratch/.nest-apps/nest-surface` is left
+behind, unused; delete it to free its space. The older way of running it
+beside a running thermostat, through nlclient's screen hand-over
+(`nest-surface.sh`, `/media/data/nest-surface`), is gone.
+
+`/media/data/apps/qsys/config.json` holds the Core's address:
 `{"core": "192.168.1.20", "port": 1710, "user": "...", "password": "...",
-"prefix": "NEST_"}` (all optional as an app; without `core` it looks for
+"prefix": "NEST_"}` (all optional; without `core` it looks for
 Cores, and a `core` that is empty is an error). The ring's sounds can be tuned
 there too, each as [pitch in Hz, length in ms], or `[0, 0]` or `null` for
 none; these are the defaults, Erik's by ear on a gen 3:
 `"sounds": {"tick": [70, 10], "click": null, "end": [90, 12]}`.
-`nest-surface.sh --diag` ticks with them as the ring turns (a click
+`qsys --diag` ticks with them as the ring turns (a click
 clicks, a 3 s hold plays the end sound), to try them by ear. Settings chosen on the screen
 are kept beside it in `settings.json`.
 
@@ -259,7 +258,7 @@ To check a unit's display and ring:
 [APPS.md](../../tools/launcher/APPS.md), "To run one by hand"):
 
 ```sh
-/media/scratch/.nest-apps/nest-surface --diag
+/media/scratch/.nest-apps/qsys/bin/qsys --diag
 ```
 
 It prints what the framebuffer (size, bits a pixel, channel offsets,

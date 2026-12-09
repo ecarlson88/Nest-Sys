@@ -83,10 +83,10 @@ emulator, primary}`, and `Heard`, the list with times. Size limits: 8 KB a
 - `qsys::listen`: the socket and thread. On Linux also the IGMP reports, v3
   and v2, at once and every 10 s. If the raw socket cannot be made it
   listens without. It runs only while not connected or the list is open.
-- `surface::link` (pure): the state machine above (looking, waiting, list,
+- `qsys::link` (pure): the state machine above (looking, waiting, list,
   login, connecting, connected), driven by events, time and what was heard,
   saying whom to connect to with what. Tested like `app.rs`.
-- `surface::runner` uses it in place of its fixed host.
+- `qsys::runner` uses it in place of its fixed host.
 - `install-unit.sh` no longer needs a Core.
 
 ## Tests

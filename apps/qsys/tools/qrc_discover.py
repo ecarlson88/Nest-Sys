@@ -92,7 +92,7 @@ def pick_widget(c, comp_type=""):
     Type and Direction cannot tell an indicator from an input, so in Custom
     Controls the names Q-SYS gives them decide (led, meter, momentary,
     text.display); a script component's own controls are hidden. Same rules
-    as widget::pick_for in apps/qsys/qsys.
+    as widget::pick_for in apps/qsys/src/qrc.
 
     Returns (widget, note). Uses Type/ValueMin/ValueMax/Direction when present
     and falls back to the Python type of Value. 'note' flags missing metadata so

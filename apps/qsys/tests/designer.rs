@@ -1,7 +1,7 @@
 //! What Designer 2026's emulation returned for a test design
 //! (tests/data/designer), read as the screen reads it.
 
-use qsys::{has_prefix, pick, pick_for, Change, Component, Control, Direction, Kind, Widget, PREFIX};
+use qsys::qrc::{has_prefix, pick, pick_for, Change, Component, Control, Direction, Kind, Widget, PREFIX};
 use serde_json::{json, Value};
 
 fn controls(fixture: &str) -> Vec<Control> {

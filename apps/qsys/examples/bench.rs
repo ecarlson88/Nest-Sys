@@ -1,14 +1,14 @@
 //! How long frames take to draw: each kind of screen, and a drum rolling.
 //!
-//!     cargo run --release -p surface --example bench
+//!     cargo run --release -p qsys --example bench
 
 use std::time::Instant;
 
-use qsys::{Component, Control, Discovered, PREFIX};
+use qsys::app::{App, Mode, SETTINGS};
+use qsys::canvas::{Canvas, PixelFormat, FACE};
+use qsys::qrc::{Component, Control, Discovered, PREFIX};
+use qsys::render::Renderer;
 use serde_json::json;
-use surface::app::{App, Mode, SETTINGS};
-use surface::canvas::{Canvas, PixelFormat, FACE};
-use surface::render::Renderer;
 
 fn control(v: serde_json::Value) -> Control {
     Control::from_json(&v).unwrap()

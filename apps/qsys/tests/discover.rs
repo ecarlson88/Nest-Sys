@@ -1,11 +1,11 @@
-//! Hearing Cores announce themselves (qsys::discover).
+//! Hearing Cores announce themselves (qsys::qrc::discover).
 
 use std::net::{IpAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
-use qsys::discover::{igmp_reports, parse, receive, Announced, Heard, CORES_MAX};
+use qsys::qrc::discover::{igmp_reports, parse, receive, Announced, Heard, CORES_MAX};
 
 /// As Designer 10.4's emulation announced itself on 2026-12-01, names changed.
 const EMULATOR: &str = "<QDP><device><type>emulator</type><ref>device.emulator.PC-1</ref><name>PC-1</name>\

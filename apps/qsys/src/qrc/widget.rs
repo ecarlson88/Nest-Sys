@@ -19,7 +19,7 @@
 //! | Read-only                    | indicator, meter or label; none for a trigger |
 //! | Status                       | label                                   |
 
-use crate::control::{Component, Control, Kind};
+use crate::qrc::control::{Component, Control, Kind};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Widget {

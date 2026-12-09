@@ -11,5 +11,5 @@ __pycache__/
 
 TODO.md
 
-# The surface simulator's saved settings.
-surface-settings.json
+# The Q-SYS simulator's saved settings.
+qsys-settings.json

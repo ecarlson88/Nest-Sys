@@ -1,5 +1,5 @@
-//! The Q-SYS side of the Nest control surface: a QRC client that finds the
-//! running design's NEST_ components and the widget each control gets.
+//! The Q-SYS side: a QRC client that finds the running design's NEST_
+//! components and the widget each control gets.
 //!
 //! Only components with a Code Name starting with [`PREFIX`] (in any case)
 //! and Script Access External or All are shown; nothing about the design is
