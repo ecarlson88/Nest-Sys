@@ -2,7 +2,7 @@
 //! its round art, progress ring and controls; volume mode; the logo
 //! screens with their messages; the menu; and the exit arc over all.
 
-use crate::app::{App, Control, Screen};
+use crate::app::{App, Control, OverlayKind, Screen};
 use crate::qr::Qr;
 use crate::settings::Controls;
 use nest_ui::canvas::{Canvas, Image, FACE};
@@ -56,6 +56,8 @@ pub struct Shown {
     second: Option<u64>,
     held: bool,
     controls: Controls,
+    /// The simple layout's overlay and its strength in twentieths.
+    overlay: Option<(OverlayKind, u8)>,
 }
 
 pub fn shown(app: &App, setup: Option<&SetupView>, now_ms: u64) -> Shown {
@@ -71,6 +73,7 @@ pub fn shown(app: &App, setup: Option<&SetupView>, now_ms: u64) -> Shown {
         second: app.progress(now_ms).map(|(at, _)| at / 1000),
         held: app.held_ms.is_some(),
         controls: app.controls(),
+        overlay: app.overlay(now_ms).map(|o| (o.kind, (o.strength * 20.0).round() as u8)),
     }
 }
 
@@ -80,7 +83,7 @@ pub fn draw(app: &App, logo: Option<&Image>, setup: Option<&SetupView>, canvas: 
     match app.screen() {
         Screen::Playing { focus } => playing(app, canvas, now_ms, Some(focus), false),
         Screen::Volume => playing(app, canvas, now_ms, None, true),
-        Screen::Simple => playing(app, canvas, now_ms, None, false),
+        Screen::Simple => simple::draw(app, canvas, now_ms),
         Screen::Setup => setup_screen(canvas, logo, setup, "Scan with your phone", "Set up on your phone"),
         Screen::Starting | Screen::Idle => logo_screen(canvas, logo, ""),
         Screen::Problem(p) => logo_screen(canvas, logo, p.message()),
@@ -88,7 +91,7 @@ pub fn draw(app: &App, logo: Option<&Image>, setup: Option<&SetupView>, canvas: 
             setup_screen(canvas, logo, setup, "Sign in to Spotify again", "Sign in to Spotify again")
         }
         Screen::Menu { at } => {
-            look::drum(canvas, &app.menu_rows(), at as f32, mix(BG, GREEN, 0.25), FG);
+            look::drum_ends(canvas, &app.menu_rows(), at as f32, mix(BG, GREEN, 0.25), FG);
         }
     }
     canvas.mask_round();
@@ -138,15 +141,21 @@ fn playing(app: &App, canvas: &mut Canvas, now_ms: u64, focus: Option<Control>, 
     if volume_mode {
         let level = p.device.volume_percent.unwrap_or(crate::app::VOLUME_UNKNOWN);
         look::edge(canvas, level as f32 / 100.0, GREEN, false);
-        let number = level.to_string();
-        let wn = canvas.fonts.width(&number, 64.0, Weight::Bold);
-        let wp = canvas.fonts.width("%", 32.0, Weight::Bold);
-        let left = C - (wn + wp) / 2.0;
-        canvas.text_centred(left + wn / 2.0, ART_CENTRE.1, &number, 64.0, Weight::Bold, 200.0, FG);
-        // The "%" sits on the number's baseline.
-        let baseline = ART_CENTRE.1 + 64.0 * 0.727 / 2.0;
-        canvas.text(left + wn + 2.0, baseline, "%", 32.0, Weight::Bold, DIM);
+        level_label(canvas, level, 1.0);
     }
+}
+
+/// The volume level over the art, as large figures with a "%", at
+/// `strength` (1.0 in full, fading to the background at 0.0).
+fn level_label(canvas: &mut Canvas, level: u8, strength: f32) {
+    let number = level.to_string();
+    let wn = canvas.fonts.width(&number, 64.0, Weight::Bold);
+    let wp = canvas.fonts.width("%", 32.0, Weight::Bold);
+    let left = C - (wn + wp) / 2.0;
+    canvas.text_centred(left + wn / 2.0, ART_CENTRE.1, &number, 64.0, Weight::Bold, 200.0, mix(BG, FG, strength));
+    // The "%" sits on the number's baseline.
+    let baseline = ART_CENTRE.1 + 64.0 * 0.727 / 2.0;
+    canvas.text(left + wn + 2.0, baseline, "%", 32.0, Weight::Bold, mix(BG, DIM, strength));
 }
 
 /// A control's icon, ICON tall, centred on (x, y).
@@ -212,6 +221,8 @@ fn logo_screen(canvas: &mut Canvas, logo: Option<&Image>, message: &str) {
     }
 }
 
+mod simple;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,7 +234,7 @@ mod tests {
     use nest_ui::input::Event;
     use nest_ui::look::{BG, DIM2, EDGE_R, EDGE_START, FG, RED, TRACK};
 
-    fn playback(progress_ms: u64, supports_volume: bool) -> Playback {
+    pub(super) fn playback(progress_ms: u64, supports_volume: bool) -> Playback {
         let track = Track {
             id: "t".into(),
             name: "Time (You and I)".into(),
@@ -235,13 +246,13 @@ mod tests {
         Playback { track: Some(track), device, is_playing: true, progress_ms }
     }
 
-    fn white() -> Image {
+    pub(super) fn white() -> Image {
         Image::from_rgba(4, 4, [255; 64].to_vec()).unwrap()
     }
 
     /// A signed-in app at time 0 whose first poll was answered with `outcome`,
     /// and whose art request, if any, with `art`.
-    fn app_with(outcome: Outcome, art: Option<Image>) -> App {
+    pub(super) fn app_with(outcome: Outcome, art: Option<Image>) -> App {
         let mut a = App::new(true, None, 0);
         a.tick(0);
         let poll = a.out.pop().unwrap();
@@ -254,13 +265,13 @@ mod tests {
         a
     }
 
-    fn click(a: &mut App) {
+    pub(super) fn click(a: &mut App) {
         for ev in [Event::Down, Event::Up, Event::Click] {
             a.handle(ev, 0);
         }
     }
 
-    fn render(a: &App, logo: Option<&Image>, now_ms: u64) -> Canvas {
+    pub(super) fn render(a: &App, logo: Option<&Image>, now_ms: u64) -> Canvas {
         render_setup(a, logo, None, now_ms)
     }
 
@@ -277,12 +288,12 @@ mod tests {
         (SetupView::Qr(qr.clone()), qr)
     }
 
-    fn brightness(rgb: u32) -> u32 {
+    pub(super) fn brightness(rgb: u32) -> u32 {
         (rgb >> 16 & 0xff) + (rgb >> 8 & 0xff) + (rgb & 0xff)
     }
 
     /// The point `r` from the art's centre, `deg` clockwise from 12 o'clock.
-    fn around_art(r: f32, deg: f32) -> (usize, usize) {
+    pub(super) fn around_art(r: f32, deg: f32) -> (usize, usize) {
         let a = deg.to_radians();
         ((ART_CENTRE.0 + r * a.sin()).round() as usize, (ART_CENTRE.1 - r * a.cos()).round() as usize)
     }
@@ -336,6 +347,19 @@ mod tests {
         let e = EDGE_START.to_radians();
         let (ex, ey) = ((240.0 + EDGE_R * e.cos()).round() as usize, (240.0 + EDGE_R * e.sin()).round() as usize);
         assert_eq!(c.get(ex, ey), GREEN);
+    }
+
+    #[test]
+    fn the_menu_shows_nothing_above_its_first_row() {
+        let mut a = app_with(Outcome::Player(Some(playback(0, true))), None);
+        a.handle(Event::Down, 0);
+        a.handle(Event::Hold, 700);
+        a.handle(Event::Up, 900);
+        assert_eq!(a.screen(), Screen::Menu { at: 0 });
+        let c = render(&a, None, 900);
+        let above: u32 =
+            (130..185).flat_map(|y| (120..360).map(move |x| (x, y))).map(|(x, y)| brightness(c.get(x, y))).sum();
+        assert_eq!(above, 0, "the ring stops at the first row, so no row is drawn above it");
     }
 
     #[test]

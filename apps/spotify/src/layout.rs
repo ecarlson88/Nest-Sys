@@ -19,6 +19,19 @@ pub const ART_R: f32 = 106.0;
 pub const RING_R: f32 = 107.0;
 pub const RING_W: f32 = 10.0;
 
+/// The simple layout: the art is 340 px across, with the progress ring
+/// peeking 6 px out from behind it; the artist and track rows sit low on the
+/// art, over a scrim that darkens from `SCRIM_FROM` to the art's foot.
+pub const SIMPLE_ART_R: f32 = 170.0;
+pub const SIMPLE_RING_R: f32 = 171.0;
+pub const SIMPLE_ARTIST_Y: f32 = 334.0;
+pub const SIMPLE_ARTIST_SIZE: f32 = 22.0;
+pub const SIMPLE_TRACK_Y: f32 = 366.0;
+pub const SIMPLE_TRACK_SIZE: f32 = 28.0;
+pub const SCRIM_FROM: f32 = 290.0;
+pub const SCRIM_TO: f32 = 410.0;
+pub const SCRIM_ALPHA: f32 = 0.85;
+
 /// The controls' icons are this tall; a selected one is ringed this wide.
 pub const ICON: f32 = 28.0;
 pub const SELECT_R: f32 = 30.0;
