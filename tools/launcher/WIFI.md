@@ -2,9 +2,13 @@
 
 Agreed with Erik on 2026-12-09, from issue #5 (its first part; the setup
 app for fresh units is the second part and comes later). What is marked
-_call_ was Claude's proposal, which Erik took as written. Nothing is built.
-Step 0, a test on the unit, comes before any code and can change the
-design (see "Step 0").
+_call_ was Claude's proposal, which Erik took as written. Built so far,
+in a cloud session before Step 0 at Erik's request ([WIFI_PLAN.md](WIFI_PLAN.md)
+Tasks 1–6): the saved-network file, the ring keyboard, the page and its
+drawing, the worker over a stand-in for connman, and the page in the
+simulator (`launcher-sim`: Settings → Wi-Fi; Venue's password is
+`letmein123`). Not yet: Step 0, a test on the unit, which can still change
+the design (see "Step 0"); connman over D-Bus; trying it on a unit.
 
 ## Why
 
