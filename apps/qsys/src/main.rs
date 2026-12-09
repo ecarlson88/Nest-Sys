@@ -78,7 +78,7 @@ mod unit {
         fb: PathBuf,
         input: PathBuf,
         diag: bool,
-        /// Whether to drive the backlight (Settings' brightness, dimming at
+        /// Whether to drive the backlight (the launcher's brightness, dimming at
         /// home, screen off).
         backlight: bool,
         /// The piezo's sounds.
@@ -141,7 +141,7 @@ mod unit {
             .windows(2)
             .find(|w| w[0] == "--config")
             .map_or_else(|| format!("{data}/config.json"), |w| w[1].clone());
-        let mut config = Config::new("", &format!("{data}/settings.json"));
+        let mut config = super::from_launcher(Config::new("", &format!("{data}/settings.json")));
         if app_dir.is_some() {
             config.leaving = "Back to the apps".into();
         }
@@ -178,11 +178,26 @@ mod unit {
         std::io::Error::new(e.kind(), format!("{}: {e}", path.display()))
     }
 
-    pub fn run(a: Args) -> std::io::Result<()> {
+    /// The backlight's level as the launcher left it, as a part of full:
+    /// the first backlight there is, as Backlight picks it. None if it is
+    /// off or there is none.
+    fn launcher_level() -> Option<f32> {
+        let dir = std::fs::read_dir("/sys/class/backlight").ok()?.flatten().map(|e| e.path()).min()?;
+        let read = |name: &str| std::fs::read_to_string(dir.join(name)).ok()?.trim().parse::<f32>().ok();
+        let (now, max) = (read("brightness")?, read("max_brightness")?);
+        (max > 0.0 && now > 0.0).then(|| (now / max).min(1.0))
+    }
+
+    /// The launcher's default brightness, for a backlight found off.
+    const LAUNCHER_DEFAULT: f32 = 0.7;
+
+    pub fn run(mut a: Args) -> std::io::Result<()> {
         if a.diag {
             return diag(a);
         }
         let stop = stop_flag();
+        // Before the framebuffer lights a dark backlight up.
+        a.config.brightness = launcher_level().unwrap_or(LAUNCHER_DEFAULT);
         // Before the framebuffer, which lights a dark backlight up: what
         // was there is put back on the way out.
         let mut backlight = if a.backlight { Backlight::open() } else { None };
@@ -371,7 +386,8 @@ mod sim {
     }
 
     pub fn parse() -> Result<Args, String> {
-        let mut a = Args { config: Config::new("", "qsys-settings.json"), listen: "127.0.0.1:8480".into() };
+        let config = super::from_launcher(Config::new("", "qsys-settings.json"));
+        let mut a = Args { config, listen: "127.0.0.1:8480".into() };
         let mut it = std::env::args().skip(1);
         while let Some(arg) = it.next() {
             let mut value = || it.next().ok_or(format!("{arg} needs a value"));
@@ -401,6 +417,15 @@ mod sim {
             std::thread::sleep(Duration::from_millis(15));
         }
     }
+}
+
+/// config with what the launcher hands every app: its time zone (`TZ`) and
+/// screen-off delay (`NEST_SCREEN_OFF`). Its brightness is read from the
+/// backlight on the unit.
+fn from_launcher(mut config: qsys::runner::Config) -> qsys::runner::Config {
+    config.zone = nest_ui::env::zone_from_env();
+    config.screen_off_s = nest_ui::env::screen_off_from_env();
+    config
 }
 
 /// Whether to run on the unit's screen: the launcher says where the app's

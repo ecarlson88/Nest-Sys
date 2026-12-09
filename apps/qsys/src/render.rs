@@ -282,14 +282,6 @@ fn settings_row(app: &App, row: SettingsRow) -> String {
                 Some(n) => format!("{n} s"),
             }
         ),
-        SettingsRow::ScreenOff => format!(
-            "Screen off: {}",
-            match s.screen_off_s {
-                None => "Never".to_owned(),
-                Some(n) => format!("{} min", n / 60),
-            }
-        ),
-        SettingsRow::Brightness => format!("Brightness: {}%", s.brightness),
         SettingsRow::Sounds => format!("Sounds: {}", if s.sounds { "On" } else { "Off" }),
         SettingsRow::Clock => format!("Clock: {}", if s.clock24 { "24-hour" } else { "12-hour" }),
         SettingsRow::Core => format!("Core: {}", app.core.as_deref().unwrap_or_default()),

@@ -146,22 +146,29 @@ Settings' **Sounds** turns them off. Their pitch and length are set in
   (the simulator carries on). The hold that opens the list from a screen
   does not count, however long it is held.
 - **Home screen:** after a while without input (1 min by default) the
-  screen shows the time and date, its backlight dimmed to a third; after
-  the screen-off delay (5 min by default) the backlight goes off. The first
-  turn or click only wakes it, back where it was, at full brightness. If the
-  screen goes off no later than the home screen would come, the home screen
-  does not show: what was there fades out.
+  screen shows the time and date, in the launcher's time zone, its
+  backlight dimmed to a third of the launcher's brightness; after the
+  launcher's screen-off delay the backlight goes off. The first turn or
+  click only wakes it, back where it was, at the launcher's brightness. If
+  the screen goes off no later than the home screen would come, the home
+  screen does not show: what was there fades out. So with the launcher's
+  screen off at 1 min, its default, a home screen delay of 1 min never
+  shows the clock; 30 s does.
+- **Brightness, screen off and time zone are the launcher's**, set in its
+  Settings, as in every app (APPS.md). An older `settings.json` that still
+  has Q-SYS's own `brightness` and `screen_off_s` has them ignored.
 - **Settings** ends the Controls list. Its rows: **Helper text** (click
   switches the small "Click to ..." hints on or off), **Home screen** (the
-  idle delay: 30 s, 1 min, 5 min or never), **Screen off** (1, 5 or 15 min
-  or never), **Brightness** (25, 50, 75 or 100%), **Sounds** (on or off), **Clock** (12- or
+  idle delay: 30 s, 1 min, 5 min or never), **Sounds** (on or off), **Clock** (12- or
   24-hour), **Core** (when it was found rather than configured: its name; a
   click opens the list to choose another), **Network** (the Core's
   address, this unit's IP, the design and the Core's state; click to go
   back) and **Back to Controls**. A hold also goes back. The simulator keeps
-  settings in `qsys-settings.json` (`--settings PATH` to move it); it
-  has no backlight, so dimming and screen off show only on the unit, which
-  logs it if anything else (nlclient) changes the backlight while it runs.
+  settings in `qsys-settings.json` (`--settings PATH` to move it), and
+  reads `TZ` and `NEST_SCREEN_OFF` as the launcher would set them (UTC and
+  1 min without); it has no backlight, so dimming and screen off show only
+  on the unit, which logs it if anything else (nlclient) changes the
+  backlight while it runs.
 
 Controls are named by their Q-SYS Legend when the design gives one, else
 by their name made readable ("toggle.1" shows as "Toggle", "led.1" as

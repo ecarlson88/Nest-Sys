@@ -440,15 +440,7 @@ fn settings_close_the_list_and_switch_the_hints() {
     assert_eq!(app.settings.idle_s, Some(300));
     run(&mut app, &[Down, Up, Click, Down, Up, Click]);
     assert_eq!(app.settings.idle_s, Some(30));
-    // Screen off steps 15 min, never, 1 min, 5 min; brightness 25%, 50%.
-    assert_eq!(app.settings.screen_off_s, Some(300));
-    run(&mut app, &[Turn(1), Down, Up, Click]);
-    assert_eq!(app.settings.screen_off_s, Some(900));
-    run(&mut app, &[Down, Up, Click]);
-    assert_eq!(app.settings.screen_off_s, None);
-    assert_eq!(app.settings.brightness, 100);
-    run(&mut app, &[Turn(1), Down, Up, Click, Down, Up, Click]);
-    assert_eq!(app.settings.brightness, 50);
+    // Brightness and screen off are the launcher's: no rows for them.
     assert!(app.settings.sounds);
     run(&mut app, &[Turn(1), Down, Up, Click]);
     assert!(!app.settings.sounds, "a click switches the sounds");
@@ -458,7 +450,7 @@ fn settings_close_the_list_and_switch_the_hints() {
     run(&mut app, &[Turn(1), Down, Up, Click]);
     assert_eq!(app.mode, Mode::Network);
     run(&mut app, &[Down, Up, Click]);
-    assert_eq!(app.mode, Mode::Settings { focus: 6 });
+    assert_eq!(app.mode, Mode::Settings { focus: 4 });
     // The last row, and a hold, go back to the list.
     run(&mut app, &[Turn(1), Down, Up, Click]);
     assert_eq!(app.mode, Mode::Menu { focus: SETTINGS });
@@ -483,18 +475,21 @@ fn settings_are_reachable_with_nothing_to_show() {
 
 #[test]
 fn settings_survive_a_round_trip_through_json() {
-    let s = Settings { hints: false, idle_s: None, clock24: true, screen_off_s: None, brightness: 50, sounds: false };
+    let s = Settings { hints: false, idle_s: None, clock24: true, sounds: false };
     assert_eq!(Settings::from_json(&s.to_json()), s);
-    let s = Settings {
-        hints: true,
-        idle_s: Some(300),
-        clock24: false,
-        screen_off_s: Some(900),
-        brightness: 100,
-        sounds: true,
-    };
+    let s = Settings { hints: true, idle_s: Some(300), clock24: false, sounds: true };
     assert_eq!(Settings::from_json(&s.to_json()), s);
     assert_eq!(Settings::from_json(&json!({})), Settings::default(), "missing fields keep defaults");
+}
+
+#[test]
+fn brightness_and_screen_off_from_an_older_settings_file_are_ignored() {
+    let old = json!({"hints": false, "idle_s": 300, "clock24": true, "screen_off_s": 900, "brightness": 25,
+                     "sounds": false});
+    let s = Settings::from_json(&old);
+    assert_eq!(s, Settings { hints: false, idle_s: Some(300), clock24: true, sounds: false });
+    let written = s.to_json();
+    assert!(written.get("brightness").is_none() && written.get("screen_off_s").is_none(), "{written}");
 }
 
 #[test]
@@ -524,9 +519,9 @@ fn goes_idle_after_the_delay_and_the_first_input_only_wakes() {
 fn never_idle_when_set_so_or_while_a_momentary_is_held() {
     let mut app = design();
     app.settings.idle_s = None;
-    app.settings.screen_off_s = None;
+    app.screen_off_s = None;
     assert!(!app.tick(10_000_000));
-    app.settings.screen_off_s = Some(60);
+    app.screen_off_s = Some(60);
     app.settings.idle_s = Some(30);
     run(&mut app, &[Turn(2), Down]);
     assert_eq!(focused(&app), "momentary.1");
@@ -681,10 +676,10 @@ fn lists_scroll_and_levels_do_not() {
 fn the_backlight_dims_at_home_then_goes_off() {
     let mut app = design();
     app.settings.idle_s = Some(60);
-    app.settings.screen_off_s = Some(300);
-    app.settings.brightness = 75;
+    app.screen_off_s = Some(300);
+    app.brightness = 0.75;
     app.tick(0);
-    assert_eq!(app.backlight(0), 0.75, "in use: the chosen brightness");
+    assert_eq!(app.backlight(0), 0.75, "in use: the launcher's brightness");
     app.tick(60_000);
     assert!(app.idle);
     assert!((app.backlight(60_000) - 0.25).abs() < 1e-6, "home: a third of it");
@@ -709,7 +704,7 @@ fn the_clock_does_not_flash_up_as_the_screen_goes_off() {
     for (idle_s, screen_off_s) in [(Some(60), 60), (None, 60), (Some(300), 60)] {
         let mut app = design();
         app.settings.idle_s = idle_s;
-        app.settings.screen_off_s = Some(screen_off_s);
+        app.screen_off_s = Some(screen_off_s);
         app.tick(59_000);
         let before = face(&app);
         app.tick(60_000);
@@ -727,7 +722,7 @@ fn the_clock_does_not_flash_up_as_the_screen_goes_off() {
 fn the_clock_shown_before_the_screen_goes_off_stays() {
     let mut app = design();
     app.settings.idle_s = Some(60);
-    app.settings.screen_off_s = Some(300);
+    app.screen_off_s = Some(300);
     app.tick(59_000);
     let before = face(&app);
     app.tick(60_000);
@@ -741,7 +736,7 @@ fn the_clock_shown_before_the_screen_goes_off_stays() {
 fn after_going_off_without_it_the_clock_still_comes_the_next_time() {
     let mut app = design();
     app.settings.idle_s = None;
-    app.settings.screen_off_s = Some(60);
+    app.screen_off_s = Some(60);
     app.tick(60_000);
     app.handle(Turn(1), 70_000);
     app.settings.idle_s = Some(30);
@@ -755,7 +750,7 @@ fn after_going_off_without_it_the_clock_still_comes_the_next_time() {
 fn going_off_before_home_still_only_wakes_on_the_first_input() {
     let mut app = design();
     app.settings.idle_s = None;
-    app.settings.screen_off_s = Some(60);
+    app.screen_off_s = Some(60);
     app.tick(30_000);
     assert!(!app.idle);
     app.tick(60_000);
@@ -815,19 +810,11 @@ fn turns_and_clicks_leave_sounds() {
 }
 
 #[test]
-fn hides_the_backlight_settings_when_the_backlight_is_not_ours() {
-    use qsys::app::SettingsRow;
+fn the_screen_never_counts_as_off_when_the_backlight_is_not_ours() {
     let mut app = design();
-    assert!(app.settings_rows().contains(&SettingsRow::Brightness));
     app.owns_backlight = false;
-    let rows = app.settings_rows();
-    assert!(!rows.contains(&SettingsRow::Brightness) && !rows.contains(&SettingsRow::ScreenOff), "{rows:?}");
-    // The rows shift up: the third is Sounds now, and a click switches it.
-    run(&mut app, &[Down, Hold, Up, Turn(3), Down, Up, Click, Turn(2), Down, Up, Click]);
-    assert!(!app.settings.sounds);
-    // And the screen never counts as off, only the home screen delay.
     app.settings.idle_s = None;
-    app.settings.screen_off_s = Some(60);
+    app.screen_off_s = Some(60);
     app.tick(app.last_input_ms + 120_000);
     assert!(!app.idle);
 }
