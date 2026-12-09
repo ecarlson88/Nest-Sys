@@ -538,7 +538,9 @@ checksum = "4339fc7a1021c9c1621d87f5e3505f2805c8c105420ba2f2a4df86814590c142"
 name = "qsys"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "libc",
+ "nest-ui",
  "serde_json",
 ]
 
@@ -742,16 +744,6 @@ name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
-
-[[package]]
-name = "surface"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "nest-ui",
- "qsys",
- "serde_json",
-]
 
 [[package]]
 name = "syn"

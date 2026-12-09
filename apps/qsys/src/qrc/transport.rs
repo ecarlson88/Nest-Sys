@@ -5,8 +5,8 @@ use std::io::{Read, Write};
 
 use serde_json::Value;
 
-use crate::client::{Change, Client, Result};
-use crate::control::{Component, Control, Kind};
+use crate::qrc::client::{Change, Client, Result};
+use crate::qrc::control::{Component, Control, Kind};
 
 /// A component found by discovery, with its controls.
 #[derive(Clone, Debug, PartialEq)]
@@ -45,7 +45,7 @@ impl<S: Read + Write> Transport for Qrc<S> {
     fn list(&mut self, prefix: &str) -> Result<Vec<Discovered>> {
         let components = self.client.components()?;
         let mut found = Vec::new();
-        for component in components.into_iter().filter(|c| crate::has_prefix(&c.name, prefix)) {
+        for component in components.into_iter().filter(|c| crate::qrc::has_prefix(&c.name, prefix)) {
             let mut controls = self.client.controls(&component.name)?;
             // GetControls leaves out combo boxes' choices; Get has them.
             let text: Vec<&str> = controls.iter().filter(|c| c.kind == Kind::Text).map(|c| c.name.as_str()).collect();
@@ -67,7 +67,10 @@ impl<S: Read + Write> Transport for Qrc<S> {
     fn get(&mut self, component: &str, control: &str) -> Result<Change> {
         let method = "Component.Get";
         self.client.get(component, &[control])?.into_iter().find(|c| c.name == control).ok_or_else(|| {
-            crate::client::Error::Unexpected { method: method.into(), result: Value::String(format!("no {control}")) }
+            crate::qrc::client::Error::Unexpected {
+                method: method.into(),
+                result: Value::String(format!("no {control}")),
+            }
         })
     }
 

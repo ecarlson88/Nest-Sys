@@ -5,7 +5,7 @@ mod mock;
 use std::time::Duration;
 
 use mock::MockCore;
-use qsys::{pick, pick_for, Client, Error, Qrc, Transport, Widget, PREFIX};
+use qsys::qrc::{pick, pick_for, Client, Error, Qrc, Transport, Widget, PREFIX};
 use serde_json::json;
 
 fn connect(core: &MockCore) -> Qrc<std::net::TcpStream> {
@@ -162,10 +162,10 @@ impl std::io::Write for Chatty {
 
 #[test]
 fn a_core_that_talks_but_does_not_answer_is_given_up_on() {
-    let mut c = qsys::Client::new(Chatty);
+    let mut c = qsys::qrc::Client::new(Chatty);
     c.give_up_at(Some(std::time::Instant::now() + std::time::Duration::from_millis(300)));
     let began = std::time::Instant::now();
-    assert!(matches!(c.call("x", None), Err(qsys::Error::Io(e)) if e.kind() == std::io::ErrorKind::TimedOut));
+    assert!(matches!(c.call("x", None), Err(qsys::qrc::Error::Io(e)) if e.kind() == std::io::ErrorKind::TimedOut));
     assert!(began.elapsed() < std::time::Duration::from_secs(2));
     assert!(c.take_notifications().len() <= 64, "nor is all it says kept");
 }
@@ -191,5 +191,5 @@ impl std::io::Write for Endless {
 
 #[test]
 fn a_message_without_end_is_given_up_on() {
-    assert!(qsys::Client::new(Endless).call("x", None).is_err());
+    assert!(qsys::qrc::Client::new(Endless).call("x", None).is_err());
 }

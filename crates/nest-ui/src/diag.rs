@@ -1,10 +1,10 @@
-//! The first thing to run on a unit (`nest-surface --diag`): a test pattern
+//! The first thing to run on a unit (`qsys --diag`): a test pattern
 //! that shows whether the face sits upright, unmirrored and round on the
 //! panel and how its colours come out, and a count of what the ring and
 //! click do, so that their direction and feel can be checked by hand.
 //!
 //! This holds what is counted and how it is drawn; the unit's side is in
-//! `src/bin/nest-surface.rs`.
+//! `apps/qsys/src/main.rs`.
 
 use crate::canvas::{Canvas, Weight, FACE};
 use crate::input::Event;

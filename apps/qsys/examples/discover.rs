@@ -7,7 +7,7 @@
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use qsys::{pick_for, Client, Qrc, Transport, Widget, DEFAULT_PORT, PREFIX};
+use qsys::qrc::{pick_for, Client, Qrc, Transport, Widget, DEFAULT_PORT, PREFIX};
 use serde_json::Value;
 
 struct Args {
@@ -65,7 +65,7 @@ fn opt(v: Option<f64>) -> String {
     v.map(|x| x.to_string()).unwrap_or_default()
 }
 
-fn run(a: Args) -> qsys::Result<()> {
+fn run(a: Args) -> qsys::qrc::Result<()> {
     let mut q = Qrc::new(Client::connect(&a.host, a.port, Duration::from_secs(5))?);
     if let Some(user) = &a.user {
         q.client.logon(user, &a.password)?;

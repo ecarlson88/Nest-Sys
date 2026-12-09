@@ -33,7 +33,7 @@ CHOICES = {("Nest_Combo", "Control"): ["Mic 1", "Mic 2", "Laptop", "Streaming"]}
 LOCK = threading.Lock()
 POLLS = {"n": 0}
 
-# Shapes as Designer's emulation returned them (apps/qsys/qsys/tests/data/designer).
+# Shapes as Designer's emulation returned them (apps/qsys/tests/data/designer).
 COMPONENTS = [
     {"Name": "NEST_Panel", "Type": "custom_controls", "Properties": []},
     {"Name": "Other_ Gain", "Type": "gain", "Properties": []},

@@ -1,1 +1,1 @@
-{ "name": "Q-SYS", "exec": "/media/scratch/.nest-apps/nest-surface" }
+{ "id": "qsys", "name": "Q-SYS", "version": "0.1.0", "exec": "bin/qsys", "devices": ["diamond3"] }

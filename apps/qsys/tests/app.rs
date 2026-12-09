@@ -1,38 +1,38 @@
 //! The app on the design Designer's emulation described
-//! (apps/qsys/qsys/tests/data/designer), driven as the ring and click would.
+//! (tests/data/designer), driven as the ring and click would.
 
-use qsys::{Change, Component, Control, Discovered, Widget, PREFIX};
+use qsys::app::{App, Layout, Mode, Set, Settings, SETTINGS};
+use qsys::canvas::{Canvas, FACE};
+use qsys::input::Event::{self, *};
+use qsys::qrc::{Change, Component, Control, Discovered, Widget, PREFIX};
+use qsys::render::render;
 use serde_json::{json, Value};
-use surface::app::{App, Layout, Mode, Set, Settings, SETTINGS};
-use surface::canvas::{Canvas, FACE};
-use surface::input::Event::{self, *};
-use surface::render::render;
 
 fn load(fixture: &str) -> Value {
     serde_json::from_str(fixture).unwrap()
 }
 
 fn design() -> App {
-    let comps = load(include_str!("../../qsys/tests/data/designer/components.json"));
+    let comps = load(include_str!("data/designer/components.json"));
     let kind = |name: &str| {
         comps.as_array().unwrap().iter().find(|c| c["Name"] == name).unwrap()["Type"].as_str().map(str::to_owned)
     };
     let controls = |fixture: &str| -> Vec<Control> {
         load(fixture)["Controls"].as_array().unwrap().iter().map(|c| Control::from_json(c).unwrap()).collect()
     };
-    let mut combo = controls(include_str!("../../qsys/tests/data/designer/controls_Nest_Combo.json"));
+    let mut combo = controls(include_str!("data/designer/controls_Nest_Combo.json"));
     // As Transport::list fills it in from Component.Get.
-    let get = load(include_str!("../../qsys/tests/data/designer/get_Nest_Combo_Control.json"));
+    let get = load(include_str!("data/designer/get_Nest_Combo_Control.json"));
     let choices: Vec<String> = serde_json::from_value(get["Controls"][0]["Choices"].clone()).unwrap();
     combo.iter_mut().find(|c| c.name == "Control").unwrap().choices = Some(choices);
     let found = vec![
         Discovered {
             component: Component { name: "NEST_Panel".into(), kind: kind("NEST_Panel") },
-            controls: controls(include_str!("../../qsys/tests/data/designer/controls_NEST_Panel.json")),
+            controls: controls(include_str!("data/designer/controls_NEST_Panel.json")),
         },
         Discovered {
             component: Component { name: "NEST_Zone1".into(), kind: kind("NEST_Zone1") },
-            controls: controls(include_str!("../../qsys/tests/data/designer/controls_NEST_Zone1.json")),
+            controls: controls(include_str!("data/designer/controls_NEST_Zone1.json")),
         },
         Discovered { component: Component { name: "Nest_Combo".into(), kind: kind("Nest_Combo") }, controls: combo },
     ];
@@ -130,7 +130,7 @@ fn a_click_flips_a_toggle_and_fires_a_trigger() {
     app.handle(Click, 1_000);
     assert!(app.flash.is_some(), "a fired trigger flashes");
     assert!(!app.tick(1_100));
-    assert!(app.tick(1_000 + surface::app::FLASH_MS));
+    assert!(app.tick(1_000 + qsys::app::FLASH_MS));
     assert!(app.flash.is_none());
     assert_eq!(app.handle(Click, 2_000), [set("NEST_Panel", "trigger.1", json!(1))]);
 }
@@ -150,7 +150,7 @@ fn a_gain_turns_with_the_ring_and_mutes_with_a_click() {
     open(&mut app, "Zone1");
     // 0 dB in the fixture of -100..20 dB is 83%; a detent is 1% (1.2 dB),
     // sent at once.
-    let gain = |app: &App| surface::app::percent(&app.current().unwrap().items[0].control);
+    let gain = |app: &App| qsys::app::percent(&app.current().unwrap().items[0].control);
     assert_eq!(gain(&app), Some(83));
     assert_eq!(run(&mut app, &[Turn(-1)]), [set("NEST_Zone1", "gain", json!(-1.6))]);
     assert_eq!(gain(&app), Some(82));
@@ -298,7 +298,7 @@ fn the_list_of_components_opens_and_closes() {
 #[test]
 fn applies_the_cores_changes_as_designer_sends_them() {
     let mut app = design();
-    let poll = load(include_str!("../../qsys/tests/data/designer/poll_combo.json"));
+    let poll = load(include_str!("data/designer/poll_combo.json"));
     app.apply(&Change::from_json(&poll[0]).unwrap());
     let combo = &app.screens[2].items[0].control;
     assert_eq!(combo.value, json!("Mic 2"), "text from String, not the 0.0 Value");
@@ -342,7 +342,7 @@ fn a_gain_snaps_an_odd_value_onto_whole_percents() {
     // -59.36 dB is 33.9%, shown 34%; a detent down is 33%, -60.4 dB.
     let gain = json!({"Component": "NEST_Zone1", "Name": "gain", "String": "-59.4dB", "Value": -59.36000061});
     app.apply(&Change::from_json(&gain).unwrap());
-    assert_eq!(surface::app::percent(&app.current().unwrap().items[0].control), Some(34));
+    assert_eq!(qsys::app::percent(&app.current().unwrap().items[0].control), Some(34));
     assert_eq!(run(&mut app, &[Turn(-1)]), [set("NEST_Zone1", "gain", json!(-60.4))]);
 }
 
@@ -537,7 +537,7 @@ fn never_idle_when_set_so_or_while_a_momentary_is_held() {
 fn renders_the_home_screen() {
     let mut app = design();
     app.idle = true;
-    app.clock = surface::app::Clock { hour: 15, minute: 7, date: "Thursday 13 November".into() };
+    app.clock = qsys::app::Clock { hour: 15, minute: 7, date: "Thursday 13 November".into() };
     let mut canvas = Canvas::new(FACE);
     render(&app, &mut canvas);
     app.settings.clock24 = true;
@@ -546,7 +546,7 @@ fn renders_the_home_screen() {
 
 #[test]
 fn names_controls_readably() {
-    use surface::app::pretty_name;
+    use qsys::app::pretty_name;
     let panel = ["led.1", "meter.1", "momentary.1", "text.1", "text.display.1", "toggle.1", "trigger.1"];
     let names: Vec<String> = panel.iter().map(|n| pretty_name(n, &panel)).collect();
     assert_eq!(names, ["LED", "Meter", "Momentary", "Text", "Display", "Toggle", "Trigger"]);
@@ -788,7 +788,7 @@ fn a_long_hold_begun_on_the_controls_list_leaves() {
 
 #[test]
 fn turns_and_clicks_leave_sounds() {
-    use surface::app::Sound;
+    use qsys::app::Sound;
     let mut app = design();
     // The list: a step ticks, an end makes the end sound.
     run(&mut app, &[Down, Hold, Up]);
@@ -816,7 +816,7 @@ fn turns_and_clicks_leave_sounds() {
 
 #[test]
 fn hides_the_backlight_settings_when_the_backlight_is_not_ours() {
-    use surface::app::SettingsRow;
+    use qsys::app::SettingsRow;
     let mut app = design();
     assert!(app.settings_rows().contains(&SettingsRow::Brightness));
     app.owns_backlight = false;
@@ -834,9 +834,9 @@ fn hides_the_backlight_settings_when_the_backlight_is_not_ours() {
 
 #[test]
 fn its_manifest_is_one_the_launcher_takes() {
-    let v = load(include_str!("../../package/app.json"));
+    let v = load(include_str!("../package/app.json"));
     assert_eq!(
-        (v["name"].as_str(), v["exec"].as_str()),
-        (Some("Q-SYS"), Some("/media/scratch/.nest-apps/nest-surface"))
+        (v["id"].as_str(), v["name"].as_str(), v["exec"].as_str()),
+        (Some("qsys"), Some("Q-SYS"), Some("bin/qsys"))
     );
 }

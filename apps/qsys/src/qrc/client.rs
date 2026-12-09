@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use crate::control::{Component, Control};
-use crate::frame::{encode, Framer};
+use crate::qrc::control::{Component, Control};
+use crate::qrc::frame::{encode, Framer};
 
 pub const DEFAULT_PORT: u16 = 1710;
 
@@ -98,7 +98,7 @@ impl Change {
 
     /// The value as on or off (see control::truthy).
     pub fn is_on(&self) -> bool {
-        crate::control::truthy(&self.value)
+        crate::qrc::control::truthy(&self.value)
     }
 }
 

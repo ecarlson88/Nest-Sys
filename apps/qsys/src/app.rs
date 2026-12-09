@@ -40,7 +40,7 @@
 //! component whose `bypass` is on is left out altogether, for as long as
 //! that lasts.
 
-use qsys::{pick_for, Change, Component, Control, Discovered, Kind, Widget};
+use crate::qrc::{pick_for, Change, Component, Control, Discovered, Kind, Widget};
 use serde_json::{json, Value};
 
 use crate::input::Event;
@@ -412,7 +412,7 @@ pub struct App {
 /// The title of a component's screen: its Code Name without the prefix,
 /// underscores as spaces.
 pub fn title(name: &str, prefix: &str) -> String {
-    let rest = if qsys::has_prefix(name, prefix) { &name[prefix.len()..] } else { name };
+    let rest = if crate::qrc::has_prefix(name, prefix) { &name[prefix.len()..] } else { name };
     let t = rest.replace('_', " ").trim().to_owned();
     if t.is_empty() {
         name.to_owned()

@@ -466,7 +466,7 @@ pub struct Tone {
 /// around a few kHz, so low tones are soft. The defaults are Erik's, by ear
 /// on a gen 3: a low "tock" a step, a slightly higher one at an end, and no
 /// click (the ring's own switch clicks). Tuned through config.json
-/// (src/bin/nest-surface.rs).
+/// (apps/qsys/src/main.rs).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tones {
     pub tick: Option<Tone>,
