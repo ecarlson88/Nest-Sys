@@ -13,6 +13,10 @@
 //! the app last used; the state is kept in --state (by default in the
 //! system's temporary folder).
 //!
+//! Wi-Fi is make-believe: Home (saved by Nest, the unit on it), Cafe
+//! (open), Venue (password `letmein123`) and Neighbour (out of range), its
+//! saved networks kept in the system's temporary folder.
+//!
 //! Get apps fetches the published catalog, or with --catalog reads
 //! `catalog.json`, `catalog.sig` and the packages from a folder, trusting
 //! the --trust key besides the built-in ones. It installs into --apps:
@@ -28,6 +32,7 @@ use launcher::home::{Action, Home, Outcome};
 use launcher::package::keys;
 use launcher::package::store::Layout;
 use launcher::state::State;
+use launcher::wifi::{self, Fake, Network, Security, Timing};
 use launcher::Launcher;
 use nest_ui::canvas::{Canvas, Weight, FACE};
 use nest_ui::input::{Button, Event, Input};
@@ -144,6 +149,40 @@ fn start(launcher: &mut Launcher, index: usize) -> StandIn {
     StandIn { index, name, started: Instant::now(), button: Button::default(), held_at: None }
 }
 
+/// The make-believe Wi-Fi: networks to try the page on.
+fn wifi_worker() -> std::io::Result<wifi::Worker> {
+    let dir = std::env::temp_dir().join("launcher-sim-wifi");
+    std::fs::create_dir_all(&dir)?;
+    // Home is saved by Nest, as on a unit set up by Nest's own screen.
+    std::fs::write(
+        dir.join(wifi::NEST_FILE),
+        "[service_home]\nType = wifi\nSSID = 486f6d65\nSecurity = psk\nPassphrase = homepass1\n",
+    )?;
+    let net = |name: &str, security, strength, connected| Network {
+        ssid: name.into(),
+        name: name.into(),
+        security,
+        strength,
+        saved: false,
+        connected,
+    };
+    let mut fake = Fake::new(
+        &dir,
+        vec![
+            (net("Home", Security::Psk, 75, true), Some("homepass1".into())),
+            (net("Cafe", Security::Open, 55, false), None),
+            (net("Venue", Security::Psk, 30, false), Some("letmein123".into())),
+            (net("Neighbour", Security::Psk, 0, false), Some("neighbour1".into())),
+        ],
+    );
+    // A couple of seconds of Connecting…
+    fake.polls = 4;
+    let worker = wifi::Worker::spawn(Box::new(fake), dir, Timing::default());
+    // So that Settings names the network before the page is opened.
+    worker.send(wifi::Command::Scan);
+    Ok(worker)
+}
+
 fn run(a: Args) -> std::io::Result<()> {
     let mut server = Server::bind(&a.listen)?;
     println!("open http://{}", a.listen);
@@ -168,11 +207,15 @@ fn run(a: Args) -> std::io::Result<()> {
         None => Box::new(Https),
     };
     let worker = Worker::spawn(fetch, paths, layout.clone(), trusted, SystemTime::now);
+    let wifi = wifi_worker()?;
     let mut changed = changed_at(&layout);
     let mut rechecked = Instant::now();
     loop {
         while let Some(report) = worker.try_recv() {
             launcher.report(report);
+        }
+        while let Some(report) = wifi.try_recv() {
+            launcher.wifi_report(report);
         }
         if let Some(command) = launcher.due_fetch() {
             worker.send(command);
@@ -208,7 +251,8 @@ fn run(a: Args) -> std::io::Result<()> {
                     continue;
                 }
                 Some(Action::Work(command)) => worker.send(command),
-                Some(Action::Wifi(_)) | None => {}
+                Some(Action::Wifi(command)) => wifi.send(command),
+                None => {}
             }
             if launcher.step() {
                 server.show(&launcher.canvas);

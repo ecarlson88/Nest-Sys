@@ -472,7 +472,8 @@ fn saved_list(home: &Home, row: usize, confirm: u8, canvas: &mut Canvas, m: &mut
         (false, true, 0) => ("The unit is on it", "Click to forget", DIM),
         (false, false, 0) => ("Saved here", "Click to forget", DIM),
         (false, true, 1) => ("The unit is on it", "Forget it? Click again", RED),
-        (false, _, _) => ("", "Click again to forget", RED),
+        (false, true, _) => ("The unit is on it", "Click once more to forget", RED),
+        (false, false, _) => ("Saved here", "Click again to forget", RED),
     };
     canvas.text_centred(C, 384.0, state, 20.0, Weight::Regular, ROW_STATE_W, DIM);
     canvas.text_centred(C, 416.0, help, 19.0, Weight::Regular, 300.0, colour);
