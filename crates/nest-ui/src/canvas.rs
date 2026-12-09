@@ -338,6 +338,17 @@ impl Canvas {
         self.shade_ring(cx, cy, r, 0.0, rgb, |dx, dy| cover((dx * dx + dy * dy).sqrt() - r));
     }
 
+    /// Darkens (or tints) the lower part of a disc: inside the disc at (cx, cy),
+    /// `rgb` is blended at alpha 0 on row `y_from`, rising evenly to `alpha_to`
+    /// on row `y_to` and staying there below it. The disc's edge is smooth.
+    #[allow(clippy::too_many_arguments)]
+    pub fn scrim(&mut self, cx: f32, cy: f32, r: f32, y_from: f32, y_to: f32, rgb: u32, alpha_to: f32) {
+        self.shade_ring(cx, cy, r, 0.0, rgb, |dx, dy| {
+            let t = ((cy + dy - y_from) / (y_to - y_from)).clamp(0.0, 1.0);
+            cover((dx * dx + dy * dy).sqrt() - r) * alpha_to * t
+        });
+    }
+
     /// `image` centred on (cx, cy), its longer side `size` across, at
     /// `opacity`. Four samples a pixel smooth it where it is made smaller.
     pub fn image(&mut self, image: &Image, cx: f32, cy: f32, size: f32, opacity: f32) {
@@ -585,6 +596,17 @@ mod tests {
 
     fn red(side: usize) -> Image {
         Image::from_rgba(side, side, [255, 0, 0, 255].repeat(side * side)).unwrap()
+    }
+
+    #[test]
+    fn scrim_darkens_downward_and_only_inside_the_disc() {
+        let mut c = Canvas::new(100);
+        c.clear(0xffffff);
+        c.scrim(50.0, 50.0, 40.0, 50.0, 90.0, 0x000000, 0.8);
+        assert_eq!(c.get(50, 40), 0xffffff, "above y_from");
+        assert_eq!(c.get(2, 70), 0xffffff, "outside the disc");
+        let (high, low) = (c.get(50, 60) & 0xff, c.get(50, 85) & 0xff);
+        assert!(high > low, "{high} should be brighter than {low}");
     }
 
     #[test]
