@@ -80,6 +80,7 @@ pub fn draw(app: &App, logo: Option<&Image>, setup: Option<&SetupView>, canvas: 
     match app.screen() {
         Screen::Playing { focus } => playing(app, canvas, now_ms, Some(focus), false),
         Screen::Volume => playing(app, canvas, now_ms, None, true),
+        Screen::Simple => playing(app, canvas, now_ms, None, false),
         Screen::Setup => setup_screen(canvas, logo, setup, "Scan with your phone", "Set up on your phone"),
         Screen::Starting | Screen::Idle => logo_screen(canvas, logo, ""),
         Screen::Problem(p) => logo_screen(canvas, logo, p.message()),

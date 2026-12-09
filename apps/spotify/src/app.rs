@@ -50,6 +50,8 @@ pub enum Screen {
         focus: Control,
     },
     Volume,
+    /// Playing, with the simple controls.
+    Simple,
     /// Nothing playing, or no active device: the logo.
     Idle,
     Problem(Problem),
@@ -106,6 +108,8 @@ pub struct App {
     /// Which playing screen is shown, and a change not yet saved.
     controls: Controls,
     save_controls: Option<Controls>,
+    /// What the simple controls last did, to show over the art, and when.
+    overlay_from: Option<(OverlayKind, u64)>,
     /// The playback shown, and when its reply came.
     current: Option<Playback>,
     received_ms: u64,
@@ -154,6 +158,7 @@ impl App {
             focus: Control::PlayPause,
             controls: Controls::Full,
             save_controls: None,
+            overlay_from: None,
             current: None,
             received_ms: now_ms,
             poller: Poller::default(),
@@ -220,6 +225,7 @@ impl App {
         match (self.mode, self.status) {
             (Mode::Setup, _) => Screen::Setup,
             (_, Status::Starting) => Screen::Starting,
+            (_, Status::Playing) if self.controls == Controls::Simple => Screen::Simple,
             (Mode::Volume, Status::Playing) => Screen::Volume,
             (_, Status::Playing) => Screen::Playing { focus: self.focus },
             (_, Status::Idle) => Screen::Idle,
@@ -329,25 +335,30 @@ impl App {
                     self.menu = Some(self.step(at, steps, Self::MENU.len()));
                 }
             }
-            Screen::Volume => {
-                let Some(p) = self.current.as_mut() else { return };
-                let was = p.device.volume_percent.unwrap_or(VOLUME_UNKNOWN);
-                let want = was as i32 + detents;
-                let to = want.clamp(0, 100) as u8;
-                p.device.volume_percent = Some(to);
-                if to != was {
-                    self.sounds.push(Sound::Tick);
-                }
-                if to as i32 != want {
-                    self.sounds.push(Sound::End);
-                }
-                if self.poller.held(now_ms) {
-                    self.throttle.put(to);
-                } else if let Some(v) = self.throttle.set(to, now_ms) {
-                    self.command(Request::Volume(v), now_ms);
-                }
-            }
+            Screen::Volume => self.set_volume(detents, now_ms),
+            Screen::Simple => self.simple_turn(detents, now_ms),
             _ => {}
+        }
+    }
+
+    /// Moves the volume by `detents` percent (stopping at 0 and 100) and
+    /// sends it, a few times a second at most.
+    fn set_volume(&mut self, detents: i32, now_ms: u64) {
+        let Some(p) = self.current.as_mut() else { return };
+        let was = p.device.volume_percent.unwrap_or(VOLUME_UNKNOWN);
+        let want = was as i32 + detents;
+        let to = want.clamp(0, 100) as u8;
+        p.device.volume_percent = Some(to);
+        if to != was {
+            self.sounds.push(Sound::Tick);
+        }
+        if to as i32 != want {
+            self.sounds.push(Sound::End);
+        }
+        if self.poller.held(now_ms) {
+            self.throttle.put(to);
+        } else if let Some(v) = self.throttle.set(to, now_ms) {
+            self.command(Request::Volume(v), now_ms);
         }
     }
 
@@ -357,20 +368,12 @@ impl App {
                 self.sounds.push(Sound::End);
             }
             Screen::Playing { focus } => match focus {
-                Control::PlayPause => {
-                    let received_ms = self.received_ms;
-                    let Some(p) = self.current.as_mut() else { return };
-                    p.progress_ms = p.progress_at(received_ms, now_ms);
-                    p.is_playing = !p.is_playing;
-                    self.received_ms = now_ms;
-                    self.poller.track_ends_at(p.ends_at(now_ms));
-                    let request = if p.is_playing { Request::Play } else { Request::Pause };
-                    self.command(request, now_ms);
-                }
+                Control::PlayPause => self.toggle_play(now_ms),
                 Control::Previous => self.command(Request::Previous, now_ms),
                 Control::Next => self.command(Request::Next, now_ms),
                 Control::Volume => self.mode = Mode::Volume,
             },
+            Screen::Simple => self.simple_click(now_ms),
             Screen::Volume => {
                 self.mode = Mode::Controls;
                 self.focus = Control::Volume;
@@ -399,6 +402,18 @@ impl App {
             },
             _ => {}
         }
+    }
+
+    /// Pauses what is playing or plays what is paused, shown at once.
+    fn toggle_play(&mut self, now_ms: u64) {
+        let received_ms = self.received_ms;
+        let Some(p) = self.current.as_mut() else { return };
+        p.progress_ms = p.progress_at(received_ms, now_ms);
+        p.is_playing = !p.is_playing;
+        self.received_ms = now_ms;
+        self.poller.track_ends_at(p.ends_at(now_ms));
+        let request = if p.is_playing { Request::Play } else { Request::Pause };
+        self.command(request, now_ms);
     }
 
     fn hold_released(&mut self) {
@@ -449,7 +464,7 @@ impl App {
                 // While the ring sets the volume, the user's level stands:
                 // Spotify's answer lags behind it.
                 let local = self.current.as_ref().and_then(|p| p.device.volume_percent);
-                if self.mode == Mode::Volume || self.throttle.is_waiting() {
+                if self.adjusting_volume(now_ms) || self.throttle.is_waiting() {
                     if let Some(p) = playback.as_mut() {
                         p.device.volume_percent = local.or(p.device.volume_percent);
                     }
@@ -466,7 +481,7 @@ impl App {
                 self.received_ms = now_ms;
                 self.status = if has_track { Status::Playing } else { Status::Idle };
             }
-            Outcome::Done if reply.id == self.volume_id && self.mode == Mode::Volume => {}
+            Outcome::Done if reply.id == self.volume_id && self.adjusting_volume(now_ms) => {}
             Outcome::Done => self.poller.soon(),
             Outcome::Failed(p) => self.status = Status::Problem(p),
             Outcome::RateLimited { retry_after_ms } => {
@@ -532,6 +547,9 @@ impl App {
         self.out.push(Sent { id, request });
     }
 }
+
+mod simple;
+pub use simple::{Overlay, OverlayKind, OVERLAY_FADE_MS, OVERLAY_HOLD_MS};
 
 #[cfg(test)]
 mod tests {
