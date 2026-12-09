@@ -19,7 +19,6 @@ use std::time::{Duration, Instant};
 
 use crate::qrc::discover::{listen, Announced, Heard};
 use crate::qrc::{Change, Client, Qrc, Transport, DEFAULT_PORT, PREFIX};
-use chrono::{Datelike, Timelike};
 use serde_json::Value;
 
 use crate::app::{App, Clock, Set, Settings};
@@ -27,6 +26,7 @@ use crate::canvas::{Canvas, Weight, FACE};
 use crate::input::{Button, Event, ListGear};
 use crate::link::{self, Failed, Link, Saved, View};
 use crate::render::{status, Renderer};
+use nest_ui::clock::{self, Zone};
 use nest_ui::look::{exit_arc, exit_progress, C, DIM};
 
 const POLL_EVERY: Duration = Duration::from_millis(200);
@@ -53,6 +53,14 @@ pub struct Config {
     pub core_file: String,
     /// Whether the front end drives the backlight (app::App::owns_backlight).
     pub backlight: bool,
+    /// The launcher's brightness, as a part of the backlight's full
+    /// (app::App::brightness).
+    pub brightness: f32,
+    /// The launcher's screen-off delay in seconds, None for never
+    /// (`NEST_SCREEN_OFF`).
+    pub screen_off_s: Option<u64>,
+    /// The launcher's time zone (`TZ`), for the home screen's clock.
+    pub zone: Zone,
     /// What leaving by a long hold goes back to, said on the way out.
     pub leaving: String,
 }
@@ -68,6 +76,9 @@ impl Config {
             settings: settings.to_owned(),
             core_file: Config::core_beside(settings),
             backlight: true,
+            brightness: 1.0,
+            screen_off_s: Some(nest_ui::env::SCREEN_OFF_DEFAULT_S),
+            zone: Zone::utc(),
             leaving: "Back to the thermostat".to_owned(),
         }
     }
@@ -155,13 +166,34 @@ fn engine_status(q: &mut Qrc<TcpStream>) -> Option<Value> {
         .next_back()
 }
 
-/// The local time as the home screen shows it.
-pub fn clock_now() -> Clock {
-    let now = chrono::Local::now();
+/// The time in `zone` as the home screen shows it.
+pub fn clock_now(zone: &Zone) -> Clock {
+    let utc_s = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    clock_at(zone, utc_s)
+}
+
+/// The time in `zone` at `utc_s`, as the home screen shows it.
+pub fn clock_at(zone: &Zone, utc_s: i64) -> Clock {
+    const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    const MONTHS: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    let l: clock::Local = zone.local(utc_s);
     Clock {
-        hour: now.hour(),
-        minute: now.minute(),
-        date: format!("{} {} {}", now.format("%A"), now.day(), now.format("%B")),
+        hour: l.hour.into(),
+        minute: l.minute.into(),
+        date: format!("{} {} {}", DAYS[l.weekday as usize % 7], l.day, MONTHS[(l.month.clamp(1, 12) - 1) as usize]),
     }
 }
 
@@ -472,7 +504,7 @@ impl Runner {
         // only lights it.
         let off = self.session.is_none()
             && self.config.backlight
-            && self.saved.screen_off(t.saturating_sub(self.last_input_ms));
+            && crate::app::screen_off(self.config.screen_off_s, t.saturating_sub(self.last_input_ms));
         self.last_input_ms = t;
         if off {
             self.waking = input == Input::Down;
@@ -498,14 +530,14 @@ impl Runner {
     }
 
     /// The backlight now, as a part of its full brightness (app::App::
-    /// backlight). Without a session, the chosen brightness until the
+    /// backlight). Without a session, the launcher's brightness until the
     /// screen-off delay passes.
     pub fn backlight(&self) -> f32 {
         let t = self.now_ms();
         match &self.session {
             Some(s) => s.app.backlight(t),
-            None if self.saved.screen_off(t.saturating_sub(self.last_input_ms)) => 0.0,
-            None => self.saved.brightness as f32 / 100.0,
+            None if crate::app::screen_off(self.config.screen_off_s, t.saturating_sub(self.last_input_ms)) => 0.0,
+            None => self.config.brightness,
         }
     }
 
@@ -648,7 +680,7 @@ impl Runner {
         self.connect_step(t);
 
         if let Some(s) = &mut self.session {
-            let clock = clock_now();
+            let clock = clock_now(&self.config.zone);
             if s.app.clock != clock {
                 s.app.clock = clock;
                 self.dirty |= s.app.idle;
@@ -799,6 +831,8 @@ impl Runner {
                 self.logged_trouble.clear();
                 s.app.settings = self.saved.clone();
                 s.app.owns_backlight = self.config.backlight;
+                s.app.brightness = self.config.brightness;
+                s.app.screen_off_s = self.config.screen_off_s;
                 if let Some(name) = &self.last_screen {
                     if let Some(i) = s.app.screens.iter().position(|sc| &sc.component.name == name) {
                         s.app.screen = i;

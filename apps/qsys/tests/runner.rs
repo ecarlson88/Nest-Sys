@@ -474,8 +474,12 @@ fn any_refusal_of_the_first_request_asks_for_a_login() {
 fn a_press_that_lights_the_screen_is_not_the_apps_when_let_go() {
     let (core, dir) = (MockCore::start(), folder("waking"));
     keep(&dir, "A", "", "");
-    std::fs::write(dir.join("settings.json"), r#"{"screen_off_s": 1}"#).unwrap();
-    let (mut r, tx) = finding(core.port, &dir);
+    // The launcher's screen off, a second.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut config = Config::new("", dir.join("settings.json").to_str().unwrap());
+    config.port = core.port;
+    config.screen_off_s = Some(1);
+    let mut r = Runner::with_source(config, rx);
     let end = Instant::now() + Duration::from_millis(1500);
     until(&mut r, &tx, &[], "the screen is off", |r| Instant::now() >= end && r.backlight() == 0.0);
     r.input(Input::Down);
@@ -486,7 +490,6 @@ fn a_press_that_lights_the_screen_is_not_the_apps_when_let_go() {
     r.step();
     r.step();
     assert_eq!((screen_name(&r), r.app().unwrap().focus, r.app().unwrap().mode), before);
-    std::fs::remove_file(dir.join("settings.json")).unwrap();
 }
 
 #[test]
@@ -583,4 +586,17 @@ fn a_slow_connection_is_not_made_slower() {
     let began = Instant::now();
     until(&mut r, &tx, &["A"], "connected", Runner::connected);
     assert!(began.elapsed() < of_itself + Duration::from_millis(900), "{:?} {of_itself:?}", began.elapsed());
+}
+
+#[test]
+fn the_home_screen_clock_is_in_the_launchers_zone() {
+    use nest_ui::clock::Zone;
+    use qsys::runner::clock_at;
+    // 2026-11-13 21:07:00 UTC: Saturday morning in Tokyo, Friday afternoon in
+    // Chicago (standard time again since 1 November).
+    let utc_s = 1_794_604_020;
+    let tokyo = clock_at(&Zone::parse("JST-9").unwrap(), utc_s);
+    assert_eq!((tokyo.hour, tokyo.minute, tokyo.date.as_str()), (6, 7, "Saturday 14 November"));
+    let chicago = clock_at(&Zone::parse("CST6CDT,M3.2.0,M11.1.0").unwrap(), utc_s);
+    assert_eq!((chicago.hour, chicago.minute, chicago.date.as_str()), (15, 7, "Friday 13 November"));
 }
