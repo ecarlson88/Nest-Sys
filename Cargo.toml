@@ -4,6 +4,7 @@ members = [
   "apps/macropad",
   "apps/pomodoro",
   "apps/qsys",
+  "apps/sonos",
   "apps/spotify",
   "apps/timer",
   "crates/launcher",
