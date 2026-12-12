@@ -9,11 +9,12 @@ pub struct Note {
     pub ms: u64,
 }
 
-/// Three rising notes. A piezo is loudest around a few kHz; to be tuned by
-/// ear on the unit.
-pub const NOTES: [Note; 3] = [Note { hz: 2000, ms: 150 }, Note { hz: 2500, ms: 150 }, Note { hz: 3000, ms: 150 }];
+/// Three rising notes, longer and higher than Pomodoro's so that an alarm
+/// is heard across a room. A piezo is loudest around a few kHz; to be tuned
+/// by ear on the unit.
+pub const NOTES: [Note; 3] = [Note { hz: 2500, ms: 400 }, Note { hz: 3000, ms: 400 }, Note { hz: 3500, ms: 400 }];
 /// The silence between notes.
-pub const GAP_MS: u64 = 60;
+pub const GAP_MS: u64 = 80;
 
 /// Plays NOTES once per `start`, a note at a time.
 #[derive(Default)]
@@ -57,10 +58,11 @@ mod tests {
         let mut c = Chimer::default();
         assert!(!c.busy() && c.due(0).is_none());
         c.start(0);
+        let step = NOTES[0].ms + GAP_MS;
         assert_eq!(c.due(0), Some(NOTES[0]));
-        assert_eq!(c.due(209), None);
-        assert_eq!(c.due(210), Some(NOTES[1]));
-        assert_eq!(c.due(420), Some(NOTES[2]));
+        assert_eq!(c.due(step - 1), None);
+        assert_eq!(c.due(step), Some(NOTES[1]));
+        assert_eq!(c.due(2 * step), Some(NOTES[2]));
         assert_eq!(c.due(10_000), None);
         assert!(!c.busy());
     }

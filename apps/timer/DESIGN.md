@@ -181,7 +181,8 @@ unit to the launcher's own screen-off.
 
 ### Sound
 
-Pomodoro's chime and its tone pacing, copied. Silent on a click.
+Pomodoro's chime and its tone pacing, with longer, higher notes (2.5,
+3 and 3.5 kHz, 400 ms each) to be heard across a room. Silent on a click.
 
 ### What it keeps
 
