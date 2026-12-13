@@ -220,20 +220,16 @@ Not known until checked on the unit:
 
 | What              | Name                                                                     |
 | ----------------- | ------------------------------------------------------------------------ |
-| Branch            | `feature/app-macropad`, from `feature/launcher` (APPS.md, "Branches")    |
-| Crate and program | `crates/macropad`, binary `macropad`                                     |
+| Crate and program | `apps/macropad`, binary `macropad`                                       |
 | Kernel module     | `usb_f_hid.ko`, built by `apps/macropad/module/build.sh`                 |
 | App id and name   | `macropad`, "Macropad"                                                   |
-| Notes             | `tools/macropad/` (this file)                                            |
+| Notes             | `apps/macropad/` (this file)                                             |
 | Package           | `macropad-<version>.nestapp`, starting at `0.1.0`, with the module in it |
 
-`app.json`:
-
-```json
-{ "id": "macropad", "name": "Macropad", "version": "0.1.0", "exec": "bin/macropad", "devices": ["diamond3"] }
-```
-
-The package carries `bin/macropad` and `bin/usb_f_hid.ko`. `/media/scratch`
+`app.json` and `icon.png` are in `pack/`, not `package/`: CI publishes every
+`package/`, and cannot build the module, so a package it made would lack
+it. The package carries `bin/macropad` and `bin/usb_f_hid.ko`, packed by
+hand (README.md) until building the module is part of publishing. `/media/scratch`
 is not noexec, and `insmod` reads the file from there.
 
 ### The module
@@ -332,7 +328,10 @@ host tests.
   checks guard against a file the computer did not finish writing.
 - **Reload on the unit:** an item in Keys' menu. It empties `file` itself;
   if the kernel refuses (the computer prevents removal), the screen says
-  "Eject the MACROPAD drive on the computer first".
+  "Eject the MACROPAD drive on the computer first". The drive then stays
+  away 4 s before it is given back, as it does when the app starts again
+  with the gadget up: given back at once, Windows never saw it go and went
+  on showing the files it had cached (found on a unit).
 - **Edited over SSH instead:** the app keeps the SHA-256 of the last
   `macros.json` it took from the drive. At start, if its copy in
   `NEST_APP_DIR` differs (edited over SSH), it writes that copy into the
@@ -436,7 +435,7 @@ in profiles; the first is the one used until another is chosen:
 A file with only `"macros": [...]` at the top is one profile, "Default".
 
 - `keys`: modifiers (`ctrl`, `shift`, `alt`, `win`, with `left`/`right`
-  forms) and one key by name (`a`-`z`, `0`-`9`, `f1`-`f24`, `enter`, `esc`,
+  forms) and one key by name (`a`-`z`, `0`-`9`, `f1`-`f12`, `enter`, `esc`,
   `tab`, `space`, arrows, `home`, `end`, `pageup`, `pagedown`, `delete`,
   ...), joined by `+`. A list of them (`["ctrl+k", "ctrl+c"]`) sends one
   after another.
@@ -449,23 +448,26 @@ A file with only `"macros": [...]` at the top is one profile, "Default".
   macro that breaks a rule is left off, a profile left with none is left off,
   and the screen and `LAST-LOAD.txt` count them and say why. Unknown fields
   are ignored, so a later version can add some (such as the programs a
-  profile is for).
+  profile is for). F13 to F24 are past the keyboard report's range
+  (`0x65`); sending them would take a new descriptor.
 
 ### What it keeps
 
 In `NEST_APP_DIR`, each written whole:
 
 - `macros.json`: the macros in use (above).
-- `settings.json`: the last mode, the last profile's name, and the SHA-256
-  of the last `macros.json` taken from the drive. A missing or unreadable
-  file means Keys, the first profile, and no hash.
+- `settings.json`: the last mode and the last profile's name. A missing or
+  unreadable file means Keys and the first profile.
+- `macros.sha256`: the SHA-256 of the last `macros.json` taken from the
+  drive, apart from the settings so that each file has one writer (the
+  drive's thread, the screen's); missing means none.
 
 A profile chosen last that is no longer in the file means the first.
 
 ### Icon
 
-Drawn for this app (no other company's artwork): left to the builder,
-`tools/macropad/icon.svg` and `icon.png` as Pomodoro's.
+Drawn for this app: four round keys inside the ring, by
+[`examples/icon.rs`](examples/icon.rs) into `pack/icon.png`.
 
 ## Phases
 
@@ -508,12 +510,32 @@ again by itself. Then `g_acm_ms` back, as the fallback will. Done on
 Pick, Keys with its profiles and menu, Volume, Dial, and the drive; tests first, in the browser simulator (nest-ui's
 `sim`, with the HID writer as a fake), then on the unit.
 
+Tried on the spare with a Windows 11 PC on 2026-12-13, the ring pressed
+and turned over SSH:
+
+- The first start after a boot set the gadget up; Windows showed COM21,
+  the keyboard, the consumer control device, the wheel and the MACROPAD
+  drive. A start since (the gadget up) skips the setup.
+- Keys: a profile from the drive's `macros.json` sent Caps Lock on and
+  off. Its menu chose profiles, and Reload from drive loaded the file
+  ("Macros loaded: 9; 1 left off"), with `LAST-LOAD.txt` saying why.
+- Volume: three detents up took Windows from 66 % to 72 %, one down to 70 %.
+- Dial: turns move the drawn dial and send reports; whether Windows' wheel
+  acts on them was not seen (its tool may be set to scroll).
+- The long hold leaves (exit 0) and SIGTERM ends it in under 0.5 s, the
+  gadget staying up either way.
+- The screen went dark after the launcher's 30 s, and the next input only
+  woke it, as it should.
+
+Not tried yet: Windows' wheel menu, an eject in Explorer and an unplug
+without one (the code paths have host tests), an hour untouched, a power
+cut while saving, and a start at boot.
+
 ## Constraints
 
 - Static `armv7-unknown-linux-musleabihf`, as APPS.md says; no network.
 - Nothing to install on the computer, for any of it.
-- Code shared with other apps changes on `feature/launcher` only. This
-  design needs nothing new from `nest-ui`.
+- This design needs nothing new from `nest-ui`.
 - On the unit: SIGTERM ends it within 3 s, exit 0 on leaving, and the
   "Before calling an app done" list in APPS.md.
 - Hardware tries run from Erik's PC: a cloud session cannot reach the unit.
