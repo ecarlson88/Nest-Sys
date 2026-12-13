@@ -28,7 +28,7 @@ the click to choose one.
 | Timer app                 | Built and tested on a computer. Not yet tried on a unit.                   |
 | Q-SYS app                 | Runs on a unit. Tried against Designer's emulation only, no real Core.     |
 | Spotify app               | Runs on a unit: sign-in, playback and volume work. A few checks left.      |
-| Macropad app              | Phase 0: a read-only probe of the unit's USB gadget. No app yet.           |
+| Macropad app              | Runs on a unit: keys, volume and the drive work. Packed by hand.           |
 | Planned apps              | Issues with their notes: OpenAVC, Crestron, Extron, …                      |
 
 Only the **3rd generation** (`diamond3`) is supported, powered over USB with

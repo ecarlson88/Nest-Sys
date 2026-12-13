@@ -1,0 +1,24 @@
+[package]
+name = "macropad"
+version = "0.1.0"
+edition.workspace = true
+description = "A USB keyboard of macros, a volume knob and a Windows wheel for the computer the Nest is plugged into"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "macropad"
+path = "src/main.rs"
+
+[dependencies]
+nest-ui = { path = "../../crates/nest-ui" }
+serde_json = "1"
+sha2 = "0.11"
+fatfs = { version = "0.3", default-features = false, features = ["std", "alloc"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

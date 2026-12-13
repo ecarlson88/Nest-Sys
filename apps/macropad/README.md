@@ -1,18 +1,56 @@
 # Macropad
 
-Will make the unit a USB keyboard of macros, a volume knob and a Windows
-wheel for the computer it is plugged into, with nothing to install there.
-What it does and why is in [DESIGN.md](DESIGN.md), written before the
-repository moved apps into `apps/`; its paths and branch names are updated
-when phase 1 is planned. The rules every launcher app keeps are in
+Makes the unit a USB keyboard of macros, a volume knob and a Windows wheel
+for the computer it is plugged into, with nothing to install there. The
+macros are edited in `macros.json` on a small drive, MACROPAD, that the
+computer sees beside the keyboard. What it does and why is in
+[DESIGN.md](DESIGN.md); the rules every launcher app keeps are in
 [APPS.md](../../tools/launcher/APPS.md).
 
 ## Status
 
-Phase 2: the gadget set up on a unit by hand, with a keyboard, media keys,
-the wheel and the drive; what was found is in [DESIGN.md](DESIGN.md). No
-app yet. The probe's design is
-[PROBE.md](PROBE.md), and how it was built, [PLAN.md](PLAN.md).
+Phase 3: the app (Pick, Keys with profiles and its menu, Volume, Dial, and
+the drive), packed by hand with its module; not published, as CI cannot
+build the module. The probe's design is [PROBE.md](PROBE.md), and how it
+was built, [PLAN.md](PLAN.md).
+
+## The app
+
+Opened, it shows **Pick**: turn to Keys, Volume or Dial and click. In
+**Keys** a turn moves through the profile's macros and a click sends the
+one in the middle; a short hold opens its menu (profiles, Reload from
+drive, Change mode). In **Volume** each detent is a volume step and a click
+mutes; a short hold goes back to Pick. In **Dial** the ring is a Surface
+Dial for Windows, its click passed through as it is, so Windows' own hold
+opens its wheel menu. A long hold leaves from every screen.
+
+The first start after a boot swaps the unit's own USB gadget for the
+macropad's: the computer sees it unplugged and plugged back, and the USB
+shell drops for a moment. It stays until the next boot.
+
+In a browser, where the reports are printed instead of sent and the drive
+is a file in the temporary folder:
+
+```sh
+cargo run -p macropad      # then http://127.0.0.1:8480
+cargo test -p macropad
+```
+
+For a unit, build the program and the module (below), then pack both:
+
+```sh
+sh crates/launcher/build-unit.sh macropad macropad
+mkdir -p build/macropad-pkg
+cp build/macropad-armv7 build/macropad-pkg/macropad
+cp build/macropad-module/usb_f_hid.ko build/macropad-pkg/
+nest-app pack apps/macropad/pack --program build/macropad-pkg/macropad \
+    --program build/macropad-pkg/usb_f_hid.ko -o build/macropad-pkg/macropad.nestapp
+nest-app install UNIT_ADDRESS build/macropad-pkg/macropad.nestapp
+```
+
+`pack/` holds `app.json` and `icon.png` (drawn by `cargo run -p macropad
+--example icon`). It is not `package/` so that CI, which publishes every
+`package/`, does not publish the app without its module.
 
 ## Probe
 
