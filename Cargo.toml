@@ -9,6 +9,7 @@ members = [
   "apps/timer",
   "crates/launcher",
   "crates/nest-ui",
+  "crates/nest-wifi",
 ]
 
 [workspace.package]

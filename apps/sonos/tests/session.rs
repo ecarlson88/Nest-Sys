@@ -150,22 +150,86 @@ fn a_saved_room_is_used_at_once_and_radio_cannot_skip() {
     assert_eq!(s.app.room().unwrap().name, "Office");
     let p = s.app.playback().unwrap();
     assert_eq!((p.title.as_str(), p.artist.as_str()), ("Feeling Good", "Nina Simone"));
-    assert_eq!(s.app.ring_controls(), [Control::Volume, Control::PlayPause]);
+    assert_eq!(s.app.ring_controls(), [Control::Volume, Control::PlayPause, Control::Rooms]);
 }
 
 #[test]
-fn the_menu_changes_room() {
+fn the_rooms_control_on_the_right_changes_room() {
     let settings = Settings { room: Some("RINCON_FAKE0001400".into()), ..Settings::default() };
     let mut s = Session::new(settings);
     s.until(5, "playing", |a, _| matches!(a.screen(), Screen::Playing { .. }));
-    s.hold();
-    assert_eq!(s.app.screen(), Screen::Menu { at: 0 });
+    assert_eq!(
+        s.app.ring_controls(),
+        [Control::Volume, Control::Previous, Control::PlayPause, Control::Next, Control::Rooms]
+    );
+    // From play/pause, two controls right.
+    s.turn(4);
+    assert_eq!(s.app.screen(), Screen::Playing { focus: Control::Rooms });
     s.click();
     assert_eq!(s.app.screen(), Screen::Rooms { at: 1 }, "the list opens on the room in use");
+    // A hold goes back without choosing.
+    s.hold();
+    assert_eq!(s.app.screen(), Screen::Playing { focus: Control::Rooms });
+    s.click();
     s.turn(-2);
     s.click();
     s.until(5, "the kitchen", |a, _| a.room().is_some_and(|r| r.name == "Kitchen") && a.playback().is_some());
     assert!(!s.app.playback().unwrap().is_playing, "the kitchen was paused");
+}
+
+/// Presses, the given number, quickly one after another.
+fn presses(s: &mut Session, n: usize) {
+    for _ in 0..n {
+        s.click();
+    }
+}
+
+#[test]
+fn remote_mode_is_sonos_buttons() {
+    let settings = Settings { room: Some("RINCON_FAKE0001400".into()), remote: true, ..Settings::default() };
+    let mut s = Session::new(settings);
+    s.until(5, "remote mode", |a, _| a.screen() == Screen::Remote);
+    assert_eq!(title(&s.app), "Time (You and I)");
+
+    // The ring is the volume.
+    let was = s.house.room(0).volume;
+    for _ in 0..3 {
+        s.turn(1);
+    }
+    s.until(5, "the volume", |_, h| h.room(0).volume == was + 3);
+
+    // One press: pause, once the presses stop coming.
+    presses(&mut s, 1);
+    assert!(s.house.room(0).playing, "not before the gap has passed");
+    s.until(5, "pause", |_, h| !h.room(0).playing);
+
+    // Two: next.
+    presses(&mut s, 2);
+    s.until(5, "next", |a, _| title(a) == "So We Won't Forget");
+    assert!(!s.house.room(0).playing, "a double press is not two pauses");
+
+    // Three: previous.
+    presses(&mut s, 3);
+    s.until(5, "previous", |a, _| title(a) == "Time (You and I)");
+
+    // A hold goes back to the full screen, and that is kept.
+    s.hold();
+    assert!(matches!(s.app.screen(), Screen::Playing { .. }));
+    let saved = s.app.take_settings_to_save().unwrap();
+    assert!(!saved.remote);
+    s.hold();
+    assert_eq!(s.app.screen(), Screen::Remote);
+}
+
+#[test]
+fn remote_mode_cannot_skip_radio() {
+    let settings = Settings { room: Some("RINCON_FAKE0201400".into()), remote: true, ..Settings::default() };
+    let mut s = Session::new(settings);
+    s.until(5, "remote mode", |a, _| a.screen() == Screen::Remote);
+    s.app.sounds.clear();
+    presses(&mut s, 2);
+    s.until(2, "the refusal", |a, _| a.sounds.contains(&nest_ui::Sound::End));
+    assert!(!s.house.room(2).log.iter().any(|a| a == "Next"), "nothing was sent");
 }
 
 #[test]

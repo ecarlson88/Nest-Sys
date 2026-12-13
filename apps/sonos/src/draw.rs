@@ -1,9 +1,9 @@
 //! The screens: the playing screen (room, artist and track on top, round
 //! art with its progress ring, previous / play-pause / next along the
-//! bottom, volume on the left), volume mode, the room list, the menu, and
-//! whole-face messages; the exit arc over all.
+//! bottom, volume on the left, rooms on the right), volume mode, remote
+//! mode, the room list, and whole-face messages; the exit arc over all.
 
-use crate::app::{App, Control, Screen};
+use crate::app::{App, Control, Gesture, Screen};
 use crate::sonos::Source;
 use nest_ui::canvas::{mix, Canvas, Fonts, Weight};
 use nest_ui::look::{self, ACCENT, BG, C, DIM, DIM2, FG, TRACK};
@@ -23,6 +23,13 @@ pub const ICON: f32 = 28.0;
 pub const SELECT_R: f32 = 30.0;
 /// How far the art fades in volume mode.
 const VOLUME_FADE: f32 = 0.15;
+/// Remote mode: larger art, and the three gestures along the bottom.
+pub const REMOTE_ART: (f32, f32) = (240.0, 256.0);
+pub const REMOTE_ART_R: f32 = 106.0;
+pub const LEGEND_Y: f32 = 404.0;
+pub const LEGEND_DX: f32 = 54.0;
+/// What letting go of a hold does, above the exit arc's own words.
+pub const HINT_Y: f32 = 376.0;
 
 /// The circle's chord at height y, less `margin` on each side (0 outside).
 pub fn chord(y: f32, margin: f32) -> f32 {
@@ -37,6 +44,7 @@ pub fn control_at(c: Control) -> (f32, f32) {
         Control::PlayPause => (240.0, 422.0),
         Control::Next => (332.0, 396.0),
         Control::Volume => (62.0, ART_CENTRE.1),
+        Control::Rooms => (418.0, ART_CENTRE.1),
     }
 }
 
@@ -59,6 +67,9 @@ pub struct Shown {
     art: bool,
     second: Option<u64>,
     held: bool,
+    presses: u8,
+    did: Option<Gesture>,
+    volume_shown: bool,
 }
 
 pub fn shown(app: &App, now_ms: u64) -> Shown {
@@ -74,6 +85,9 @@ pub fn shown(app: &App, now_ms: u64) -> Shown {
         art: app.art().is_some(),
         second: app.progress(now_ms).filter(|&(_, of)| of > 0).map(|(at, _)| at / 1000),
         held: app.held_ms.is_some(),
+        presses: app.presses(),
+        did: app.did(now_ms),
+        volume_shown: app.volume_shown(now_ms),
     }
 }
 
@@ -94,13 +108,80 @@ pub fn draw(app: &App, canvas: &mut Canvas, now_ms: u64) {
                 look::drum_ends(canvas, &rows, at as f32, mix(BG, ACCENT, 0.25), FG);
             }
         }
-        Screen::Menu { at } => look::drum_ends(canvas, &app.menu_rows(), at as f32, mix(BG, ACCENT, 0.25), FG),
         Screen::Playing { focus } => playing(app, canvas, now_ms, Some(focus), false, &room),
         Screen::Volume => playing(app, canvas, now_ms, None, true, &room),
+        Screen::Remote => remote(app, canvas, now_ms, &room),
     }
     canvas.mask_round();
     if let Some(held_ms) = app.held_ms {
         look::exit_arc(canvas, look::exit_progress(held_ms, now_ms), "Hold to exit");
+        let hint = match app.screen() {
+            Screen::Remote => Some("Let go for full controls"),
+            Screen::Playing { .. } | Screen::Volume => Some("Let go for remote mode"),
+            Screen::Rooms { .. } if app.room().is_some() => Some("Let go to go back"),
+            _ => None,
+        };
+        if let Some(hint) = hint {
+            canvas.text_centred(C, HINT_Y, hint, 17.0, Weight::Regular, chord(HINT_Y, 10.0), FG);
+        }
+    }
+}
+
+/// Remote mode: what is playing, large; the volume on the edge; and how
+/// many presses do what, along the bottom.
+fn remote(app: &App, canvas: &mut Canvas, now_ms: u64, room: &str) {
+    let Some(p) = app.playback() else { return };
+    row(canvas, room, ROOM_Y, ROOM_SIZE, Weight::Bold, ACCENT);
+    row(canvas, &p.artist, ARTIST_Y, ARTIST_SIZE, Weight::Regular, DIM);
+    row(canvas, &p.title, TRACK_Y, TRACK_SIZE, Weight::Bold, FG);
+    let (cx, cy) = REMOTE_ART;
+    let turning = app.volume_shown(now_ms);
+    let fade = if turning { VOLUME_FADE } else { 1.0 };
+    if let Some((at, of)) = app.progress(now_ms).filter(|&(_, of)| of > 0) {
+        let sweep = 360.0 * (at as f32 / of as f32).min(1.0);
+        canvas.arc(cx, cy, REMOTE_ART_R + 1.0, RING_W, -90.0, sweep, mix(BG, ACCENT, fade));
+    }
+    match app.art() {
+        Some(art) => canvas.image_round(art, cx, cy, 2.0 * REMOTE_ART_R, fade),
+        None => {
+            canvas.disc(cx, cy, REMOTE_ART_R, mix(BG, TRACK, fade));
+            source_mark(canvas, p.source, (cx, cy), mix(BG, DIM2, fade));
+        }
+    }
+    if let Some(level) = p.volume {
+        let rgb = if turning { ACCENT } else { mix(BG, ACCENT, 0.55) };
+        look::edge(canvas, level as f32 / 100.0, rgb, false);
+        if turning {
+            level_label(canvas, level, cy);
+        }
+    }
+    if app.held_ms.is_some() {
+        return;
+    }
+    // One press, two, three: what each does, the one about to happen (or
+    // just done) lit.
+    let lit = Gesture::of(app.presses()).or(app.did(now_ms));
+    let skip = p.can_skip();
+    for (i, (g, c)) in [
+        (Gesture::PlayPause, Control::PlayPause),
+        (Gesture::Next, Control::Next),
+        (Gesture::Previous, Control::Previous),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let x = C + LEGEND_DX * (i as f32 - 1.0);
+        let able = g == Gesture::PlayPause || skip;
+        let mut rgb = if able { FG } else { DIM2 };
+        if lit == Some(g) {
+            canvas.disc(x, LEGEND_Y, 22.0, ACCENT);
+            rgb = BG;
+        }
+        icon_at(canvas, c, p.is_playing, x, LEGEND_Y, rgb, 0.62);
+        for d in 0..=i {
+            let dx = (d as f32 - i as f32 / 2.0) * 9.0;
+            canvas.disc(x + dx, LEGEND_Y + 30.0, 2.8, if able { DIM } else { DIM2 });
+        }
     }
 }
 
@@ -119,14 +200,15 @@ fn playing(app: &App, canvas: &mut Canvas, now_ms: u64, focus: Option<Control>, 
         Some(art) => canvas.image_round(art, cx, cy, 2.0 * ART_R, fade),
         None => {
             canvas.disc(cx, cy, ART_R, mix(BG, TRACK, fade));
-            source_mark(canvas, p.source, mix(BG, DIM2, fade));
+            source_mark(canvas, p.source, ART_CENTRE, mix(BG, DIM2, fade));
         }
     }
     let available = app.ring_controls();
+    // While held, the exit arc's words take the bottom.
     let shown: &[Control] = if app.held_ms.is_some() {
-        &[Control::Volume]
+        &[Control::Volume, Control::Rooms]
     } else {
-        &[Control::Previous, Control::PlayPause, Control::Next, Control::Volume]
+        &[Control::Previous, Control::PlayPause, Control::Next, Control::Volume, Control::Rooms]
     };
     for &c in shown {
         let (x, y) = control_at(c);
@@ -144,13 +226,12 @@ fn playing(app: &App, canvas: &mut Canvas, now_ms: u64, focus: Option<Control>, 
     if volume_mode {
         let level = p.volume.unwrap_or(0);
         look::edge(canvas, level as f32 / 100.0, ACCENT, false);
-        level_label(canvas, level);
+        level_label(canvas, level, ART_CENTRE.1);
     }
 }
 
 /// With no art: a note, a mast or a screen in the empty disc.
-fn source_mark(canvas: &mut Canvas, source: Source, rgb: u32) {
-    let (x, y) = ART_CENTRE;
+fn source_mark(canvas: &mut Canvas, source: Source, (x, y): (f32, f32), rgb: u32) {
     match source {
         Source::Music => {
             canvas.disc(x - 12.0, y + 22.0, 14.0, rgb);
@@ -174,36 +255,55 @@ fn source_mark(canvas: &mut Canvas, source: Source, rgb: u32) {
     }
 }
 
-fn level_label(canvas: &mut Canvas, level: u8) {
+fn level_label(canvas: &mut Canvas, level: u8, y: f32) {
     let number = level.to_string();
     let wn = canvas.fonts.width(&number, 64.0, Weight::Bold);
     let wp = canvas.fonts.width("%", 32.0, Weight::Bold);
     let left = C - (wn + wp) / 2.0;
-    canvas.text_centred(left + wn / 2.0, ART_CENTRE.1, &number, 64.0, Weight::Bold, 200.0, FG);
-    let baseline = ART_CENTRE.1 + 64.0 * 0.727 / 2.0;
+    canvas.text_centred(left + wn / 2.0, y, &number, 64.0, Weight::Bold, 200.0, FG);
+    let baseline = y + 64.0 * 0.727 / 2.0;
     canvas.text(left + wn + 2.0, baseline, "%", 32.0, Weight::Bold, DIM);
 }
 
 fn icon(canvas: &mut Canvas, c: Control, is_playing: bool, x: f32, y: f32, rgb: u32) {
-    let h = ICON / 2.0;
+    icon_at(canvas, c, is_playing, x, y, rgb, 1.0);
+}
+
+/// A control's icon, `k` times its usual size.
+fn icon_at(canvas: &mut Canvas, c: Control, is_playing: bool, x: f32, y: f32, rgb: u32, k: f32) {
+    let h = ICON / 2.0 * k;
+    let p = |dx: f32, dy: f32| (x + dx * k, y + dy * k);
     match c {
         Control::PlayPause if is_playing => {
-            canvas.line(x - 6.0, y - h + 2.0, x - 6.0, y + h - 2.0, 7.0, rgb);
-            canvas.line(x + 6.0, y - h + 2.0, x + 6.0, y + h - 2.0, 7.0, rgb);
+            canvas.line(x - 6.0 * k, y - h + 2.0 * k, x - 6.0 * k, y + h - 2.0 * k, 7.0 * k, rgb);
+            canvas.line(x + 6.0 * k, y - h + 2.0 * k, x + 6.0 * k, y + h - 2.0 * k, 7.0 * k, rgb);
         }
-        Control::PlayPause => canvas.triangle((x - 9.0, y - h), (x + 14.0, y), (x - 9.0, y + h), rgb),
+        Control::PlayPause => canvas.triangle(p(-9.0, -14.0), p(14.0, 0.0), p(-9.0, 14.0), rgb),
         Control::Previous => {
-            canvas.line(x - 12.0, y - h + 1.0, x - 12.0, y + h - 1.0, 4.0, rgb);
-            canvas.triangle((x + 12.0, y - h + 1.0), (x - 9.0, y), (x + 12.0, y + h - 1.0), rgb);
+            canvas.line(x - 12.0 * k, y - h + k, x - 12.0 * k, y + h - k, 4.0 * k, rgb);
+            canvas.triangle(p(12.0, -13.0), p(-9.0, 0.0), p(12.0, 13.0), rgb);
         }
         Control::Next => {
-            canvas.line(x + 12.0, y - h + 1.0, x + 12.0, y + h - 1.0, 4.0, rgb);
-            canvas.triangle((x - 12.0, y - h + 1.0), (x + 9.0, y), (x - 12.0, y + h - 1.0), rgb);
+            canvas.line(x + 12.0 * k, y - h + k, x + 12.0 * k, y + h - k, 4.0 * k, rgb);
+            canvas.triangle(p(-12.0, -13.0), p(9.0, 0.0), p(-12.0, 13.0), rgb);
         }
         Control::Volume => {
-            canvas.line(x - 13.0, y, x - 7.0, y, 10.0, rgb);
-            canvas.triangle((x - 10.0, y), (x + 1.0, y - 12.0), (x + 1.0, y + 12.0), rgb);
-            canvas.arc(x + 2.0, y, 9.0, 3.0, -45.0, 90.0, rgb);
+            canvas.line(x - 13.0 * k, y, x - 7.0 * k, y, 10.0 * k, rgb);
+            canvas.triangle(p(-10.0, 0.0), p(1.0, -12.0), p(1.0, 12.0), rgb);
+            canvas.arc(x + 2.0 * k, y, 9.0 * k, 3.0 * k, -45.0, 90.0, rgb);
+        }
+        Control::Rooms => {
+            // A house: roof and walls.
+            let w = 3.5 * k;
+            let (l, r, eave, top, floor) = (x - 12.0 * k, x + 12.0 * k, y - 3.0 * k, y - 15.0 * k, y + 13.0 * k);
+            canvas.line(x - 16.0 * k, eave + 1.0 * k, x, top, w, rgb);
+            canvas.line(x, top, x + 16.0 * k, eave + 1.0 * k, w, rgb);
+            canvas.line(l, eave, l, floor, w, rgb);
+            canvas.line(r, eave, r, floor, w, rgb);
+            canvas.line(l, floor, r, floor, w, rgb);
+            canvas.line(x - 3.5 * k, floor, x - 3.5 * k, y + 4.0 * k, w * 0.8, rgb);
+            canvas.line(x + 3.5 * k, floor, x + 3.5 * k, y + 4.0 * k, w * 0.8, rgb);
+            canvas.line(x - 3.5 * k, y + 4.0 * k, x + 3.5 * k, y + 4.0 * k, w * 0.8, rgb);
         }
     }
 }
@@ -230,7 +330,7 @@ mod tests {
 
     #[test]
     fn controls_clear_the_art() {
-        for c in [Control::Previous, Control::PlayPause, Control::Next, Control::Volume] {
+        for c in [Control::Previous, Control::PlayPause, Control::Next, Control::Volume, Control::Rooms] {
             let (x, y) = control_at(c);
             let d = ((x - ART_CENTRE.0).powi(2) + (y - ART_CENTRE.1).powi(2)).sqrt();
             assert!(d > RING_R + RING_W / 2.0 + SELECT_R, "{c:?} overlaps the art");

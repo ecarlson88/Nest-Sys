@@ -54,20 +54,43 @@ fn main() {
     run(&mut app, 300);
     shot(&app, "4-volume");
     ev(&mut app, Event::Click);
-    ev(&mut app, Event::Hold);
-    ev(&mut app, Event::Up);
-    shot(&app, "5-menu");
+    ev(&mut app, Event::Turn(8));
+    shot(&app, "5-rooms-control");
     ev(&mut app, Event::Click);
     ev(&mut app, Event::Turn(2));
     ev(&mut app, Event::Click);
     run(&mut app, 1200);
     shot(&app, "6-radio");
+    // Back to Living Room, into remote mode.
+    ev(&mut app, Event::Turn(2));
+    ev(&mut app, Event::Click);
+    ev(&mut app, Event::Turn(-2));
+    ev(&mut app, Event::Click);
+    run(&mut app, 1200);
     ev(&mut app, Event::Down);
     ev(&mut app, Event::Hold);
     let held = now(&start);
     while now(&start) < held + 1300 {
         std::thread::sleep(Duration::from_millis(10));
     }
-    shot(&app, "7-exit");
-    assert!(matches!(app.screen(), Screen::Playing { .. }));
+    shot(&app, "7-hold");
+    ev(&mut app, Event::Up);
+    run(&mut app, 800);
+    assert_eq!(app.screen(), Screen::Remote);
+    shot(&app, "8-remote");
+    ev(&mut app, Event::Click);
+    ev(&mut app, Event::Click);
+    shot(&app, "9-remote-double-press");
+    for _ in 0..6 {
+        ev(&mut app, Event::Turn(1));
+    }
+    shot(&app, "10-remote-volume");
+    run(&mut app, 1500);
+    ev(&mut app, Event::Down);
+    ev(&mut app, Event::Hold);
+    let held = now(&start);
+    while now(&start) < held + 900 {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    shot(&app, "11-remote-hold");
 }

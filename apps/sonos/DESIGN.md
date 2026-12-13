@@ -31,11 +31,22 @@ over the local network instead of a cloud API.
 ## Screens
 
 - Finding, problems, connecting, nothing playing: `look::status`.
-- Rooms and the menu: `look::drum_ends`.
+- Rooms: `look::drum_ends`.
 - Playing: room (18 px, accent) at y 52, artist (22 px, grey) at y 82,
   track (28 px, bold) at y 114; art radius 96 at (240, 250) with a 10 px
   progress ring; Previous (148, 396), Play/Pause (240, 422), Next (332, 396),
-  Volume (62, 250). Volume mode as Spotify's.
+  Volume (62, 250), Rooms (418, 250). Volume mode as Spotify's.
+- No menu on a hold: a hold that opens a menu sits too close to the 3 s
+  exit. Rooms has its own control instead, and the one hold gesture (let go
+  before 3 s) switches between the full screen and remote mode, or steps
+  back out of the room list. While held, a line above "Hold to exit" says
+  what letting go will do.
+- Remote mode: the gestures of Sonos's own speaker buttons. Ring = group
+  volume, 1 press = play/pause, 2 = next, 3+ = previous, counted with a
+  0.45 s gap. Art radius 106 at (240, 256); the volume always on the left
+  edge (number over the faded art for 1.2 s after a turn); a legend of the
+  three gestures at y 404 with 1, 2 and 3 dots, the pending or just-done one
+  lit. Kept in settings.json (`remote`).
 - With no art: a mark for the source (note, radio waves, screen).
 - Colour: the launcher's accent, as Sonos has no brand colour to borrow.
 

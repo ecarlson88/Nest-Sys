@@ -19,19 +19,26 @@ pub enum Control {
     Previous,
     PlayPause,
     Next,
+    /// The room list, on the right across from volume.
+    Rooms,
 }
 
+/// What a run of presses in remote mode does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MenuItem {
-    ChangeRoom,
-    Back,
+pub enum Gesture {
+    PlayPause,
+    Next,
+    Previous,
 }
 
-impl MenuItem {
-    pub fn label(self) -> &'static str {
-        match self {
-            MenuItem::ChangeRoom => "Change room",
-            MenuItem::Back => "Back",
+impl Gesture {
+    /// One press, two or three (or more), as on Sonos's own speakers.
+    pub fn of(presses: u8) -> Option<Gesture> {
+        match presses {
+            0 => None,
+            1 => Some(Gesture::PlayPause),
+            2 => Some(Gesture::Next),
+            _ => Some(Gesture::Previous),
         }
     }
 }
@@ -53,13 +60,15 @@ pub enum Screen {
     Volume,
     /// The room has nothing loaded.
     Idle,
-    Menu {
-        at: usize,
-    },
+    /// Sonos's own buttons: a press plays or pauses, two skip, three go
+    /// back; the ring is the volume. A hold goes back to the full screen.
+    Remote,
 }
 
-/// The menu goes back by itself after this long untouched.
-pub const MENU_CLOSE_MS: u64 = 15_000;
+/// Presses this close together count as one gesture (a double or triple).
+pub const PRESS_GAP_MS: u64 = 450;
+/// How long remote mode shows what a gesture did, and the volume after a turn.
+pub const SHOW_MS: u64 = 1_200;
 /// Find is tried again this long after it found nothing.
 pub const FIND_RETRY_MS: u64 = 5_000;
 /// The rooms are asked for again this often, to follow grouping changes
@@ -101,7 +110,13 @@ pub struct App {
     screen_off_ms: Option<u64>,
     status: Status,
     volume_mode: bool,
-    menu: Option<usize>,
+    /// Remote mode, kept in settings.json so the app comes back in it.
+    remote: bool,
+    presses: u8,
+    press_deadline: Option<u64>,
+    /// What the last gesture did, and until when it shows.
+    did: Option<(Gesture, u64)>,
+    volume_shown_until: u64,
     /// The room list, open over everything else.
     picking: Option<usize>,
     focus: Control,
@@ -132,8 +147,6 @@ pub struct App {
 }
 
 impl App {
-    pub const MENU: [MenuItem; 2] = [MenuItem::ChangeRoom, MenuItem::Back];
-
     pub fn new(settings: Settings, screen_off_ms: Option<u64>, now_ms: u64) -> App {
         App {
             held_ms: None,
@@ -143,7 +156,11 @@ impl App {
             screen_off_ms,
             status: Status::Finding,
             volume_mode: false,
-            menu: None,
+            remote: settings.remote,
+            presses: 0,
+            press_deadline: None,
+            did: None,
+            volume_shown_until: 0,
             picking: None,
             focus: Control::PlayPause,
             groups: Vec::new(),
@@ -174,9 +191,6 @@ impl App {
     }
 
     pub fn screen(&self) -> Screen {
-        if let Some(at) = self.menu {
-            return Screen::Menu { at };
-        }
         if let Some(at) = self.picking {
             return Screen::Rooms { at };
         }
@@ -185,6 +199,7 @@ impl App {
             Status::Problem(p) => Screen::Problem(p),
             Status::Starting => Screen::Starting,
             Status::Idle => Screen::Idle,
+            Status::Playing if self.remote => Screen::Remote,
             Status::Playing if self.volume_mode => Screen::Volume,
             Status::Playing => Screen::Playing { focus: self.focus },
         }
@@ -199,8 +214,24 @@ impl App {
         self.groups.iter().map(Group::name).collect()
     }
 
-    pub fn menu_rows(&self) -> Vec<String> {
-        Self::MENU.iter().map(|m| m.label().to_string()).collect()
+    /// Remote mode is on (shown once something is playing).
+    pub fn remote(&self) -> bool {
+        self.remote
+    }
+
+    /// Presses counted so far in remote mode, before they act.
+    pub fn presses(&self) -> u8 {
+        self.presses
+    }
+
+    /// What the last gesture in remote mode did, while it shows.
+    pub fn did(&self, now_ms: u64) -> Option<Gesture> {
+        self.did.filter(|&(_, until)| now_ms < until).map(|(g, _)| g)
+    }
+
+    /// Whether remote mode shows the volume's number (just turned).
+    pub fn volume_shown(&self, now_ms: u64) -> bool {
+        now_ms < self.volume_shown_until
     }
 
     /// The settings to save, once after each change.
@@ -259,18 +290,18 @@ impl App {
         }
     }
 
-    /// The controls the ring steps through, in order: no skipping on radio
-    /// or TV, no volume on a fixed-volume speaker.
+    /// The controls the ring steps through, left round the bottom to the
+    /// right: no skipping on radio or TV, no volume on a fixed-volume speaker.
     pub fn ring_controls(&self) -> Vec<Control> {
         let p = self.current.as_ref();
         let volume = p.is_some_and(|p| p.volume.is_some());
         let skip = p.is_some_and(Playback::can_skip);
-        [Control::Volume, Control::Previous, Control::PlayPause, Control::Next]
+        [Control::Volume, Control::Previous, Control::PlayPause, Control::Next, Control::Rooms]
             .into_iter()
             .filter(|&c| match c {
                 Control::Volume => volume,
                 Control::Previous | Control::Next => skip,
-                Control::PlayPause => true,
+                Control::PlayPause | Control::Rooms => true,
             })
             .collect()
     }
@@ -303,13 +334,11 @@ impl App {
                     self.picking = Some(self.step(at, steps, self.groups.len()));
                 }
             }
-            Screen::Menu { at } => {
-                let steps = self.gear.feed(detents);
-                if steps != 0 {
-                    self.menu = Some(self.step(at, steps, Self::MENU.len()));
-                }
-            }
             Screen::Volume => self.set_volume(detents, now_ms),
+            Screen::Remote => {
+                self.set_volume(detents, now_ms);
+                self.volume_shown_until = now_ms + SHOW_MS;
+            }
             _ => {}
         }
     }
@@ -338,20 +367,18 @@ impl App {
                 Control::Previous => self.command(Command::Previous, now_ms),
                 Control::Next => self.command(Command::Next, now_ms),
                 Control::Volume => self.volume_mode = true,
+                Control::Rooms => self.open_rooms(now_ms),
             },
+            Screen::Remote => {
+                self.presses = self.presses.saturating_add(1);
+                self.press_deadline = Some(now_ms + PRESS_GAP_MS);
+            }
             Screen::Volume => {
                 self.volume_mode = false;
                 self.focus = Control::Volume;
                 self.poller.soon();
             }
             Screen::Rooms { at } => self.choose(at, now_ms),
-            Screen::Menu { at } => match Self::MENU[at] {
-                MenuItem::ChangeRoom => {
-                    self.menu = None;
-                    self.open_rooms(now_ms);
-                }
-                MenuItem::Back => self.menu = None,
-            },
             _ => {}
         }
     }
@@ -409,18 +436,41 @@ impl App {
         self.command(c, now_ms);
     }
 
+    /// A hold let go before it became a long hold (the exit): one step
+    /// back, or between the full screen and remote mode.
     fn hold_released(&mut self) {
-        if self.menu.is_some() {
-            self.menu = None;
-        } else if self.picking.is_some() {
+        self.gear.clear();
+        if self.picking.is_some() {
             // Back to the room in use; with none yet, a room must be chosen.
             if self.room.is_some() {
                 self.picking = None;
             }
-        } else if self.room.is_some() {
-            self.gear.clear();
-            self.menu = Some(0);
+        } else if self.status == Status::Playing {
+            self.remote = !self.remote;
+            self.volume_mode = false;
+            self.focus = Control::PlayPause;
+            self.presses = 0;
+            self.press_deadline = None;
+            self.did = None;
+            self.settings.remote = self.remote;
+            self.save = true;
         }
+    }
+
+    /// A run of presses in remote mode, once no more came.
+    fn gesture(&mut self, g: Gesture, now_ms: u64) {
+        let skip = self.current.as_ref().is_some_and(Playback::can_skip);
+        match g {
+            Gesture::PlayPause => self.toggle_play(now_ms),
+            Gesture::Next | Gesture::Previous if !skip => {
+                // Radio, TV, Line-In: nothing to skip to.
+                self.sounds.push(Sound::End);
+                return;
+            }
+            Gesture::Next => self.command(Command::Next, now_ms),
+            Gesture::Previous => self.command(Command::Previous, now_ms),
+        }
+        self.did = Some((g, now_ms + SHOW_MS));
     }
 
     fn command(&mut self, command: Command, now_ms: u64) {
@@ -569,11 +619,15 @@ impl App {
         }
     }
 
-    /// Time going by: finding, polls, the room list, art, the menu closing.
+    /// Time going by: finding, polls, the room list, art, remote presses.
     pub fn tick(&mut self, now_ms: u64) {
         let screen_on = self.light(now_ms) == Light::On;
-        if self.menu.is_some() && now_ms.saturating_sub(self.touched_ms) >= MENU_CLOSE_MS {
-            self.menu = None;
+        if self.press_deadline.is_some_and(|d| now_ms >= d) {
+            let presses = std::mem::take(&mut self.presses);
+            self.press_deadline = None;
+            if let (Some(g), Screen::Remote) = (Gesture::of(presses), self.screen()) {
+                self.gesture(g, now_ms);
+            }
         }
         if let Some(v) = self.throttle.tick(now_ms) {
             self.command(Command::Volume(v), now_ms);

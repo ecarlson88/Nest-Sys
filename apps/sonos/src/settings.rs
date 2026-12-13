@@ -3,8 +3,11 @@
 //! the speakers' addresses, to find them again at once next time.
 //!
 //! ```json
-//! { "room": "RINCON_000E58A0B1C201400", "room_name": "Kitchen", "hosts": ["192.168.1.20"] }
+//! { "room": "RINCON_000E58A0B1C201400", "room_name": "Kitchen", "hosts": ["192.168.1.20"], "remote": false }
 //! ```
+//!
+//! `remote` is remote mode (press, double, triple press, ring for volume),
+//! kept so the app comes back as it was left.
 //!
 //! `hosts` can be written by hand over SSH for a network where nothing else
 //! finds the speakers (a guest VLAN, say). Anything missing or unreadable
@@ -25,6 +28,7 @@ pub struct Settings {
     pub room: Option<String>,
     pub room_name: Option<String>,
     pub hosts: Vec<Ipv4Addr>,
+    pub remote: bool,
 }
 
 pub fn load(dir: &Path) -> Settings {
@@ -42,7 +46,8 @@ pub fn load(dir: &Path) -> Settings {
         .and_then(Value::as_array)
         .map(|a| a.iter().filter_map(|h| h.as_str()?.parse().ok()).take(HOSTS_MAX).collect())
         .unwrap_or_default();
-    Settings { room: text("room"), room_name: text("room_name"), hosts }
+    let remote = v.get("remote").and_then(Value::as_bool).unwrap_or(false);
+    Settings { room: text("room"), room_name: text("room_name"), hosts, remote }
 }
 
 /// Written whole: to `settings.json.new`, synced, then renamed over the old.
@@ -50,7 +55,7 @@ pub fn save(dir: &Path, s: &Settings) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let (path, new) = (dir.join(FILE), dir.join(format!("{FILE}.new")));
     let hosts: Vec<String> = s.hosts.iter().take(HOSTS_MAX).map(|h| h.to_string()).collect();
-    let v = json!({ "room": s.room, "room_name": s.room_name, "hosts": hosts });
+    let v = json!({ "room": s.room, "room_name": s.room_name, "hosts": hosts, "remote": s.remote });
     let mut f = std::fs::File::create(&new)?;
     f.write_all(format!("{v:#}\n").as_bytes())?;
     f.sync_all()?;
@@ -72,6 +77,7 @@ mod tests {
             room: Some("RINCON_A".into()),
             room_name: Some("Kitchen".into()),
             hosts: vec![Ipv4Addr::new(192, 168, 1, 20)],
+            remote: true,
         };
         save(dir.path(), &s).unwrap();
         assert_eq!(load(dir.path()), s);
