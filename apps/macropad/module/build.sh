@@ -62,6 +62,16 @@ mkdir "$mod"
 cp drivers/usb/gadget/function/f_hid.c drivers/usb/gadget/function/u_hid.h \
     drivers/usb/gadget/u_f.h "$mod/"
 printf 'obj-m := usb_f_hid.o\nusb_f_hid-y := f_hid.o\n' >"$mod/Kbuild"
+# 4.1's f_hid never ends a control reply shorter than the host asked for with
+# a zero-length packet, so a report descriptor of a multiple of 64 bytes
+# stalls Windows (Code 10). Later kernels end it as composite.c does.
+sed -i 's/^respond:$/respond:\n\treq->zero = length < __le16_to_cpu(ctrl->wLength);/; /^\treq->zero = 0;$/d' \
+    "$mod/f_hid.c"
+[ "$(grep -c 'req->zero = length < __le16_to_cpu(ctrl->wLength);' "$mod/f_hid.c")" -eq 1 ] &&
+    [ "$(grep -c 'req->zero' "$mod/f_hid.c")" -eq 2 ] || {
+    echo "f_hid.c is not as expected; its zero-length packet is not patched" >&2
+    exit 1
+}
 
 # A first build, without CRCs, to learn what the module uses. module_layout is
 # checked as the module loads, though nothing calls it.
