@@ -272,6 +272,10 @@ lit, approach) to tie message types to light and presence.
 light found (`0x0a`), the host's frames and a set-up burst that wakes the
 PIR data. Next: a presence trace with Erik in the room; then try replaying
 the set-up with nlclient stopped (and the unit held awake).
+2026-12-13: a listen-only capture on a freshly powered house base, with
+nlclient never started, got no sensor frames at all (HANDOFF.md): the base
+waits for the host. Next: replay the set-up burst, on a bench base (24 V AC
+on R and C only, no HVAC wired), and watch for `0x0a`, `0x15` and `0x16`.
 
 ## Later: power from USB alone (Erik's wish, 2026-11-14)
 
