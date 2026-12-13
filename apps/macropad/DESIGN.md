@@ -92,19 +92,58 @@ Read in Nest's published kernel source for the gen 3
 - `platform/common/zbwake/build.sh` already builds a module for these
   kernels from Nest's sources and makes the symbol CRCs the kernel checks.
 
+Found by the phase 0 probe on the spare (6.3-5, kernel `4.1.15-6.3-5`,
+built 2025-02-05), on 2026-12-13:
+
+- `/lib/modules` has `libcomposite`, `usb_f_acm`, `u_serial`,
+  `usb_f_mass_storage`, `usb_f_rndis`, `g_acm_ms` and `g_mass_storage`; no
+  `usb_f_hid`. `g_acm_ms`, `usb_f_acm`, `u_serial`, `usb_f_mass_storage` and
+  `libcomposite` are loaded. `insmod`, `rmmod`, `modprobe` and `modinfo`
+  are there.
+- `CONFIG_USB_CONFIGFS` is not set, but the unit's `libcomposite.ko` still
+  has the configfs gadget code (`configfs_register_subsystem`,
+  `unregister_gadget_item`), as the source said. **configfs is built in but
+  not mounted**; the app mounts it.
+- `CONFIG_MODVERSIONS=y`. `/proc/kallsyms` shows no `__crc_` lines, but the
+  unit's modules hold the 6.3-5 CRCs of the 127 symbols they import, and
+  `libcomposite`, `u_serial` and `usb_f_mass_storage` the CRCs of what they
+  export. A module built from 6.1 is checked against those.
+- `usb-gadget` loads `g_acm_ms` when the unit is unlocked (otherwise
+  `g_mass_storage`), with only `iSerialNumber=` (the unit's serial) on the
+  command line; `rcS` calls it. `g_acm_ms`'s parameters: `idVendor` 9316
+  (`0x2464`), `idProduct` 48 (`0x0030`), `bcdDevice` 256 (`0x0100`),
+  `iManufacturer` "Nest", `iProduct` "Learning Thermostat", one removable
+  LUN with `file` empty: **the stock drive shows nothing today.**
+- The UDC is `ci_hdrc.0` (`2184000.usb`), high speed, not self-powered.
+- The root shell is `ttyGS0::respawn:` in inittab.
+- Scratch has 149 MB free, data 19.6 MB.
+
+Found in phase 1, on the same unit and day:
+
+- **`usb_f_hid.ko` built from the 6.1 tree loads on 6.3-5**: `insmod`
+  exits 0 with nothing in `dmesg`, `libcomposite` counts it as a user, and
+  `rmmod` takes it out again; `g_acm_ms` and the USB shell are untouched.
+- The whole 6.1 kernel does not build with gcc 9 (`__asmeq`'s `.err` in
+  ARM inline assembly), and need not: `modules_prepare`, then `f_hid.c` as
+  an out-of-tree module with a `Module.symvers` written by the script.
+- It imports 53 symbols. 39 of them, `module_layout` and every
+  `libcomposite` export among them, take the CRC the unit's own 17 modules
+  carry (their `__versions`, and `__crc_` in the exporters). The other 14
+  (`cdev_*`, `*_chrdev_region`, `__class_create`, `class_destroy`,
+  `device_create`, `device_destroy`, `ida_simple_*`, `idr_is_empty`,
+  `abort_exclusive_wait`, `noop_llseek`) are used by no module on the unit;
+  theirs come from genksyms over the 6.1 sources, which give the unit's CRC
+  for all 58 symbols both know.
+- Built with Ubuntu 20.04's `gcc-arm-none-eabi` 9.2.1 (the unit's kernel
+  says gcc 9.3.0). modpost warns of an empty `.noinit` section; the kernel
+  ignores it.
+
 Not known until checked on the unit:
 
-- Whether the unit's `/lib/modules` has `libcomposite.ko` and `usb_f_acm.ko`,
-  whether configfs is mounted, and the exact `idVendor`, `idProduct` and
-  strings `usb-gadget` gives `g_acm_ms`.
-- Whether a module built from the 6.1 tree loads on 6.3-5, the spare's
-  firmware (6.1 is the newest published source; zbwake's list ends there
-  too). If the CRCs of the symbols it uses differ, it is refused.
 - What happens to the root shell on `ttyGS0` when `g_acm_ms` goes and the
   new gadget's ACM comes: whether init's respawn finds the port again.
 - Whether anything stock watches the gadget (`shutdown-manager` logs "USB is
   present" every 15 s) and minds the change.
-- What the stock `g_acm_ms` drive shows today, if anything (its `file`).
 - Whether Windows asks to prevent removal of the drive (then Eject is the
   only way), and whether it shows the drive again when the unit puts its
   file back after an eject.
@@ -112,7 +151,7 @@ Not known until checked on the unit:
   Bluetooth. Microsoft documents the HID usages for it, and others have made
   USB ones, but not on this unit.
 
-Phase 0 below checks these first.
+Phases 1 and 2 below check these.
 
 ## Approaches considered
 
@@ -156,7 +195,7 @@ Phase 0 below checks these first.
 | ----------------- | ------------------------------------------------------------------------ |
 | Branch            | `feature/app-macropad`, from `feature/launcher` (APPS.md, "Branches")    |
 | Crate and program | `crates/macropad`, binary `macropad`                                     |
-| Kernel module     | `usb_f_hid.ko`, built by `platform/diamond3/hidg/build.sh`               |
+| Kernel module     | `usb_f_hid.ko`, built by `apps/macropad/module/build.sh`                 |
 | App id and name   | `macropad`, "Macropad"                                                   |
 | Notes             | `tools/macropad/` (this file)                                            |
 | Package           | `macropad-<version>.nestapp`, starting at `0.1.0`, with the module in it |
@@ -172,19 +211,18 @@ is not noexec, and `insmod` reads the file from there.
 
 ### The module
 
-`platform/diamond3/hidg/build.sh`, after zbwake's: clone Nest's
-`linux-imx-4.1.15`, merge `diamond3_defconfig` and the release fragment,
-turn on `USB_CONFIGFS` and `USB_CONFIGFS_F_HID`, `modules_prepare`, and build
-`drivers/usb/gadget/function/f_hid.c` with `u_f`'s header as an out-of-tree
-module. The difference from zbwake: most symbols it uses are exported by
-`libcomposite.ko` (`usb_function_register`, `usb_interface_id`,
-`usb_ep_autoconfig`, `config_ep_by_speed`, `usb_assign_descriptors`,
-`alloc_ep_req`, ...), so their CRCs come from libcomposite's objects, not
-the kernel's. Which symbols, exactly, modpost lists when the module is
-built; the script checks the count, as zbwake's does.
+[`module/build.sh`](module/build.sh), after unfr0zen's zbwake: clone
+Nest's `linux-imx-4.1.15` (6.1), merge `diamond3_defconfig` and the release
+fragment as they are, `modules_prepare`, and build
+`drivers/usb/gadget/function/f_hid.c` with `u_hid.h` and `u_f.h` as an
+out-of-tree module. modpost's list of what it uses is the list of CRCs to
+find: for each, genksyms over the sources this configuration compiles that
+export it, `libcomposite`'s among them, and `module_layout`. Given a folder
+of a unit's modules (the probe's `modules/`), it checks each CRC they know
+and fails on a difference. It needs Linux (WSL on Windows).
 
-Built by hand into the package at first. Wiring it into CI
-(`utils/ci/configs.py`, a module job) waits until it has loaded on a unit.
+Built by hand into the package at first; nothing of Nest's is committed.
+Wiring it into CI waits until the app needs it there.
 
 ### The gadget
 
@@ -421,7 +459,8 @@ Record what is found in this file, and decide whether the plan holds.
 ### 1. The module
 
 Build `usb_f_hid.ko`; `insmod` it on the unit by hand and see it accepted
-(`dmesg`).
+(`dmesg`). Done on 2026-12-13 (above), and built since by
+[`module/build.sh`](module/build.sh), which makes the same file.
 
 ### 2. The gadget by hand
 

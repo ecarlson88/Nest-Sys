@@ -9,7 +9,8 @@ when phase 1 is planned. The rules every launcher app keeps are in
 
 ## Status
 
-Phase 0: a read-only probe of the unit. No app yet. The probe's design is
+Phase 1: `usb_f_hid.ko` built and loaded on a unit by hand; what was
+found is in [DESIGN.md](DESIGN.md). No app yet. The probe's design is
 [PROBE.md](PROBE.md), and how it was built, [PLAN.md](PLAN.md).
 
 ## Probe
@@ -38,3 +39,20 @@ standing in for the unit:
 ```sh
 dash apps/macropad/tools/probe-test.sh
 ```
+
+## Module
+
+`usb_f_hid.ko`, the kernel's USB HID gadget function, which the unit's
+firmware leaves out. Built on Linux (WSL on Windows) with `git`, `make`,
+`bc`, a host `gcc` and `arm-none-eabi-gcc` (Ubuntu: `build-essential bc
+gcc-arm-none-eabi`):
+
+```sh
+sh apps/macropad/module/build.sh build/macropad-module build/macropad-probe/modules
+```
+
+It clones Nest's kernel source (6.1), builds the module alone and writes
+`build/macropad-module/usb_f_hid.ko`. The second argument, the probe's copy
+of the unit's modules, is optional: with it, every CRC those modules know
+is checked, and a module the unit would refuse is not written.
+`NEST_KERNEL_TREE` reuses a clone instead of making a new one.
