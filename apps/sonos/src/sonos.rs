@@ -76,6 +76,9 @@ pub struct Playback {
     pub album: String,
     /// The art as an `http://` URL; Sonos's own `/getaa` serves most.
     pub art_url: Option<String>,
+    /// The speaker's own copy, tried when `art_url` is another server's
+    /// and that one fails (it may want https, or be out of reach).
+    pub art_fallback: Option<String>,
     pub source: Source,
     pub is_playing: bool,
     pub progress_ms: u64,
@@ -335,9 +338,13 @@ pub fn parse_playback(
     let mut art = given_art.as_deref().and_then(|u| art_url(addr, u));
     // Art only on https, or none given for a radio track: the speaker's own.
     let wants_speaker_art = given_art.is_some() || source == Source::Radio;
-    if art.is_none() && wants_speaker_art && !uri.is_empty() && matches!(source, Source::Music | Source::Radio) {
+    let can_ask_speaker = !uri.is_empty() && matches!(source, Source::Music | Source::Radio);
+    if art.is_none() && wants_speaker_art && can_ask_speaker {
         art = Some(speaker_art(addr, &uri));
     }
+    let speakers = format!("http://{addr}/");
+    let art_fallback =
+        art.as_deref().filter(|a| !a.starts_with(&speakers) && can_ask_speaker).map(|_| speaker_art(addr, &uri));
     match source {
         Source::Radio => {
             let station = media
@@ -395,6 +402,7 @@ pub fn parse_playback(
         artist,
         album,
         art_url: art,
+        art_fallback,
         source,
         is_playing: matches!(state.as_str(), "PLAYING" | "TRANSITIONING"),
         progress_ms: parse_time(&xml::text(position, "RelTime").unwrap_or_default()),
@@ -581,6 +589,27 @@ mod tests {
         let talk = r#"<DIDL-Lite><item><r:streamContent>BR P|TYPE=SPT|TITLE Hits 1 Countdown</r:streamContent></item></DIDL-Lite>"#;
         let p = parse_playback(addr(), "Kitchen", PLAYING, &position(uri, talk), Some(&media), None);
         assert_eq!((p.title.as_str(), p.artist.as_str()), ("SiriusXM Hits 1 (Ch 2)", ""));
+    }
+
+    #[test]
+    fn siriusxm_art_on_plain_http_has_the_speaker_as_fallback() {
+        // As a speaker sent it (2026-12-13).
+        let didl = r#"<DIDL-Lite><item id="-1"><res>x-sonosapi-hls:channel-linear%3affd9?sid=37&amp;flags=40&amp;sn=4</res><r:streamContent>TYPE=SNG|TITLE 4x4xU|ARTIST Lainey Wilson|ALBUM Whirlwind</r:streamContent><upnp:albumArtURI>http://albumart.siriusxm.com/albumart/2330/WBCTRY_GDCA-110489159-001_m.jpg</upnp:albumArtURI></item></DIDL-Lite>"#;
+        let uri = "x-sonosapi-hls:channel-linear%3affd9?sid=37&flags=40&sn=4";
+        let p = parse_playback(addr(), "Kitchen", PLAYING, &position(uri, didl), None, None);
+        assert_eq!((p.title.as_str(), p.artist.as_str(), p.album.as_str()), ("4x4xU", "Lainey Wilson", "Whirlwind"));
+        assert_eq!(
+            p.art_url.as_deref(),
+            Some("http://albumart.siriusxm.com/albumart/2330/WBCTRY_GDCA-110489159-001_m.jpg")
+        );
+        assert!(p.art_fallback.as_deref().is_some_and(|f| f.starts_with("http://192.168.1.20:1400/getaa?s=1&u=")));
+    }
+
+    #[test]
+    fn the_speakers_own_art_needs_no_fallback() {
+        let didl = r#"<DIDL-Lite><item><dc:title>T</dc:title><upnp:albumArtURI>/getaa?s=1&amp;u=x</upnp:albumArtURI></item></DIDL-Lite>"#;
+        let p = parse_playback(addr(), "Kitchen", PLAYING, &position("x-sonos-spotify:1", didl), None, None);
+        assert_eq!(p.art_fallback, None);
     }
 
     #[test]

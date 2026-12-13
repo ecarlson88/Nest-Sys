@@ -24,10 +24,14 @@ pub enum Error {
 pub struct Response {
     pub status: u16,
     pub content_type: String,
+    /// A redirect's `Location`, as given.
+    pub location: Option<String>,
     pub body: Vec<u8>,
 }
 
 /// One request: `GET` without a body, else the method given with `body`.
+/// The `Host` line is `addr` unless `headers` gives one: a server found by
+/// name needs its name there (a CDN answers an address with an error).
 pub fn request(
     addr: SocketAddr,
     method: &str,
@@ -42,8 +46,10 @@ pub fn request(
     let _ = stream.set_nodelay(true);
     let left = || deadline.saturating_duration_since(Instant::now()).max(Duration::from_millis(1));
     stream.set_write_timeout(Some(left())).map_err(|e| Error::Net(e.kind()))?;
-    let mut head = format!("{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nUser-Agent: Nest-Sys\r\n");
-    for (k, v) in headers {
+    let host =
+        headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("host")).map_or(addr.to_string(), |(_, v)| v.to_string());
+    let mut head = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nUser-Agent: Nest-Sys\r\n");
+    for (k, v) in headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("host")) {
         head.push_str(&format!("{k}: {v}\r\n"));
     }
     if method != "GET" || !body.is_empty() {
@@ -128,7 +134,8 @@ pub fn parse(raw: &[u8], max: usize) -> Result<Response, Error> {
         }
     };
     let content_type = header(head, "content-type").unwrap_or("").to_ascii_lowercase();
-    Ok(Response { status, content_type, body })
+    let location = header(head, "location").map(String::from);
+    Ok(Response { status, content_type, location, body })
 }
 
 fn dechunk(mut rest: &[u8], max: usize) -> Result<Vec<u8>, Error> {

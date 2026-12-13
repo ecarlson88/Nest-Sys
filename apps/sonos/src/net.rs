@@ -24,8 +24,12 @@ pub enum Request {
         addr: SocketAddr,
         command: Command,
     },
-    /// The art at this `http://` URL, decoded (`art::decode`).
-    Art(String),
+    /// The art at this `http://` URL, decoded (`art::decode`); if that
+    /// can't be had, the art at `fallback` (the speaker's own copy).
+    Art {
+        url: String,
+        fallback: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

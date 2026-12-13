@@ -656,7 +656,8 @@ impl App {
             let failed = self.art_failed.as_deref() == Some(url);
             if !held && !failed && self.art_asked.is_none() {
                 let url = url.to_owned();
-                self.send(Request::Art(url), now_ms);
+                let fallback = self.current.as_ref().and_then(|p| p.art_fallback.clone());
+                self.send(Request::Art { url, fallback }, now_ms);
             }
         }
     }
@@ -671,7 +672,7 @@ impl App {
             }
             Request::Find(_) => self.find_id = Some(id),
             Request::Rooms(_) => self.rooms_id = Some(id),
-            Request::Art(url) => self.art_asked = Some((id, url.clone())),
+            Request::Art { url, .. } => self.art_asked = Some((id, url.clone())),
             Request::Command { command: Command::Volume(_), .. } => {
                 self.command_id = id;
                 self.volume_id = id;

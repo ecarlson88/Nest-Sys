@@ -94,7 +94,13 @@ pub fn handle(config: Config, request: &Request) -> Outcome {
         },
         Request::Poll { addr, room } => sonos::playback(*addr, room).map_or_else(failed, Outcome::Player),
         Request::Command { addr, command } => sonos::command(*addr, *command).map_or_else(failed, |_| Outcome::Done),
-        Request::Art(url) => Outcome::Art(art(url).map_err(|e| eprintln!("sonos: {e}")).ok()),
+        Request::Art { url, fallback } => {
+            let got = art(url).or_else(|e| {
+                eprintln!("sonos: {e}");
+                fallback.as_deref().ok_or(e).and_then(art)
+            });
+            Outcome::Art(got.map_err(|e| eprintln!("sonos: {e}")).ok())
+        }
     }
 }
 
@@ -125,28 +131,98 @@ fn find(config: Config, hosts: &[std::net::Ipv4Addr]) -> Outcome {
     Outcome::Failed(Problem::NotFound)
 }
 
+/// Redirects followed for art, at most.
+const REDIRECTS: usize = 3;
+
 fn art(url: &str) -> Result<nest_ui::canvas::Image, String> {
-    let rest = url.strip_prefix("http://").ok_or("art: not http")?;
-    let (hostport, path) = rest.split_once('/').map_or((rest, "/".to_string()), |(h, p)| (h, format!("/{p}")));
-    let addr: SocketAddr = match hostport.parse() {
-        Ok(a) => a,
-        Err(_) => {
-            use std::net::ToSocketAddrs;
-            let with_port = if hostport.contains(':') { hostport.to_string() } else { format!("{hostport}:80") };
-            with_port.to_socket_addrs().map_err(|e| format!("art: {e}"))?.next().ok_or("art: no address")?
+    let mut url = url.to_string();
+    for _ in 0..=REDIRECTS {
+        let rest = url.strip_prefix("http://").ok_or_else(|| format!("art: not plain http: {url}"))?;
+        let (hostport, path) = rest.split_once('/').map_or((rest, "/".to_string()), |(h, p)| (h, format!("/{p}")));
+        let addr: SocketAddr = match hostport.parse() {
+            Ok(a) => a,
+            Err(_) => {
+                use std::net::ToSocketAddrs;
+                let with_port = if hostport.contains(':') { hostport.to_string() } else { format!("{hostport}:80") };
+                with_port
+                    .to_socket_addrs()
+                    .map_err(|e| format!("art: {hostport}: {e}"))?
+                    .next()
+                    .ok_or("art: no address")?
+            }
+        };
+        let headers = [("Host", hostport)];
+        let r = http::request(addr, "GET", &path, &headers, b"", Duration::from_secs(5), crate::art::ART_MAX_BYTES)
+            .map_err(|e| format!("art: {hostport}: {e:?}"))?;
+        match (r.status, r.location) {
+            (200, _) => return crate::art::decode(&r.body),
+            (301 | 302 | 303 | 307 | 308, Some(to)) => {
+                // A path on the same server, or a whole URL.
+                url = if to.starts_with('/') { format!("http://{hostport}{to}") } else { to };
+            }
+            (status, _) => return Err(format!("art: {hostport}: HTTP {status}")),
         }
-    };
-    let r = http::request(addr, "GET", &path, &[], b"", Duration::from_secs(5), crate::art::ART_MAX_BYTES)
-        .map_err(|e| format!("art: {e:?}"))?;
-    if r.status != 200 {
-        return Err(format!("art: HTTP {}", r.status));
     }
-    crate::art::decode(&r.body)
+    Err("art: too many redirects".into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A server that answers only for the name `localhost:PORT`, as a CDN
+    /// would: /old redirects to /art.jpg, /https redirects to https.
+    fn art_server() -> u16 {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut s in l.incoming().flatten() {
+                let mut b = [0u8; 2048];
+                let n = s.read(&mut b).unwrap_or(0);
+                let req = String::from_utf8_lossy(&b[..n]).to_string();
+                let path = req.split_whitespace().nth(1).unwrap_or("").to_string();
+                let named = req.contains(&format!("Host: localhost:{port}\r\n"));
+                let jpg = include_bytes!("../tests/data/art.jpg");
+                let head = match (named, path.as_str()) {
+                    (false, _) => "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_string(),
+                    (true, "/old") => "HTTP/1.1 301 Moved\r\nLocation: /art.jpg\r\nContent-Length: 0\r\n\r\n".into(),
+                    (true, "/https") => {
+                        "HTTP/1.1 301 Moved\r\nLocation: https://x/y\r\nContent-Length: 0\r\n\r\n".into()
+                    }
+                    (true, "/art.jpg") => format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", jpg.len()),
+                    _ => "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".into(),
+                };
+                let _ = s.write_all(head.as_bytes());
+                if head.starts_with("HTTP/1.1 200") {
+                    let _ = s.write_all(jpg);
+                }
+            }
+        });
+        port
+    }
+
+    #[test]
+    fn art_sends_the_servers_name_and_follows_redirects() {
+        let port = art_server();
+        assert!(art(&format!("http://localhost:{port}/art.jpg")).is_ok(), "by name");
+        assert!(art(&format!("http://127.0.0.1:{port}/art.jpg")).is_err(), "the server wants its name");
+        assert!(art(&format!("http://localhost:{port}/old")).is_ok(), "a redirect");
+        assert!(art(&format!("http://localhost:{port}/https")).is_err(), "no https");
+    }
+
+    #[test]
+    fn failed_art_falls_back_to_the_speakers() {
+        let port = art_server();
+        let config = Config { port: 1, ssdp: false, sweep: false };
+        let request = Request::Art {
+            url: format!("http://localhost:{port}/https"),
+            fallback: Some(format!("http://localhost:{port}/art.jpg")),
+        };
+        assert!(matches!(handle(config, &request), Outcome::Art(Some(_))));
+        let request = Request::Art { url: format!("http://localhost:{port}/https"), fallback: None };
+        assert!(matches!(handle(config, &request), Outcome::Art(None)));
+    }
 
     #[test]
     fn a_panic_is_a_gone_speaker() {
