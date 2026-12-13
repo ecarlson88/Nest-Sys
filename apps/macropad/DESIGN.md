@@ -138,20 +138,47 @@ Found in phase 1, on the same unit and day:
   says gcc 9.3.0). modpost warns of an empty `.noinit` section; the kernel
   ignores it.
 
+Found in phase 2, the gadget by hand over SSH on the spare and a Windows 11
+PC, on 2026-12-13:
+
+- **The gadget works.** With `g_acm_ms` unloaded and a configfs gadget of
+  the same identity (`bcdDevice` one higher) bound to `ci_hdrc.0`, Windows
+  shows the COM port (the same COM21 as before), a HID keyboard, a
+  HID-compliant consumer control device, a HID-compliant system multi-axis
+  controller and the mass storage device, all working.
+- **Reports arrive.** A Caps Lock press and release written to `/dev/hidg0`
+  toggles Windows' Caps Lock; Volume Up and Down (Consumer 0xE9, 0xEA) move
+  its volume one step each. The wheel was seen as a device, but no dial
+  report was sent yet.
+- **4.1's `f_hid` needs a patch.** It never ends a control reply with a
+  zero-length packet, so a report descriptor of a multiple of 64 bytes (ours
+  is 128) stalls Windows' request for it: Code 10 on the HID interface.
+  `module/build.sh` patches it as later kernels do.
+- **configfs takes each `write()` as the whole value**, so the report
+  descriptor goes into `report_desc` in one write; it can only be written
+  while the function is not linked into a configuration (`EBUSY`).
+- **The root shell comes back by itself:** init's respawn opens `ttyGS0`
+  again on the new ACM function, and the shell answers on COM21.
+- **The drive behaves as hoped.** A 2 MB FAT image (`mkfs.vfat` is on the
+  unit) shows in Explorer as a removable drive; a file written there and
+  Explorer's Eject leave the LUN's `file` empty and the file readable in the
+  image; written back into `file`, the drive shows again within 3 s, with no
+  prevent-removal in the way.
+- **The gadget cannot be taken down.** Removing the ACM function
+  (`rmdir functions/acm.usb0`) waits for `ttyGS0` to close, and init's
+  shell keeps it open; the unit hangs until the watchdog reboots it, twice
+  in two tries. Unbinding and rebinding the UDC, and unlinking functions
+  from the configuration, are safe. So the way back to `g_acm_ms` is a
+  reboot.
+- `nlshutdownd`'s "USB is present" went on as before; nothing stock
+  reloaded `g_acm_ms`.
+
 Not known until checked on the unit:
 
-- What happens to the root shell on `ttyGS0` when `g_acm_ms` goes and the
-  new gadget's ACM comes: whether init's respawn finds the port again.
-- Whether anything stock watches the gadget (`shutdown-manager` logs "USB is
-  present" every 15 s) and minds the change.
-- Whether Windows asks to prevent removal of the drive (then Eject is the
-  only way), and whether it shows the drive again when the unit puts its
-  file back after an eject.
-- That Windows takes a wheel over USB as it does the Surface Dial over
-  Bluetooth. Microsoft documents the HID usages for it, and others have made
-  USB ones, but not on this unit.
-
-Phases 1 and 2 below check these.
+- That Windows' wheel menu takes the dial's reports as it does the Surface
+  Dial's over Bluetooth.
+- That unfr0zen still lists the unit and its terminal opens the shell (the
+  identity is unchanged, but unfr0zen was not run).
 
 ## Approaches considered
 
@@ -249,8 +276,10 @@ libcomposite` and `usb_f_acm` if they are not loaded (`modprobe` from
      if it is not.
 5. Bind it to the UDC.
 
-Each step is checked; on a failure the app puts `g_acm_ms` back (`modprobe
-g_acm_ms` with the arguments `usb-gadget` gives it), shows what failed and
+Each step is checked, and the report descriptor is written in one `write()`.
+A failure before `g_acm_ms` is unloaded changes nothing. After it, the gadget
+cannot be taken apart (phase 2: removing the ACM function hangs the unit), so
+the app shows what failed, that a restart brings the stock USB back, and
 stays on that message until the long hold.
 
 The gadget stays after the app exits. At the next boot it is gone and stock
@@ -471,7 +500,8 @@ HID consumer control device and the wheel. `printf` a keyboard report into
 terminal opens the shell, and the USB shell is back on the COM port. With a
 FAT image as the drive: Explorer shows it; edit a file and Eject; the LUN's
 `file` reads empty; put it back and see whether Explorer shows the drive
-again by itself. Then `g_acm_ms` back, as the fallback will.
+again by itself. Then `g_acm_ms` back, as the fallback will. Done on
+2026-12-13 (above), except the last: going back takes a reboot.
 
 ### 3. The app
 

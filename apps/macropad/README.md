@@ -9,8 +9,9 @@ when phase 1 is planned. The rules every launcher app keeps are in
 
 ## Status
 
-Phase 1: `usb_f_hid.ko` built and loaded on a unit by hand; what was
-found is in [DESIGN.md](DESIGN.md). No app yet. The probe's design is
+Phase 2: the gadget set up on a unit by hand, with a keyboard, media keys,
+the wheel and the drive; what was found is in [DESIGN.md](DESIGN.md). No
+app yet. The probe's design is
 [PROBE.md](PROBE.md), and how it was built, [PLAN.md](PLAN.md).
 
 ## Probe
@@ -56,3 +57,17 @@ It clones Nest's kernel source (6.1), builds the module alone and writes
 of the unit's modules, is optional: with it, every CRC those modules know
 is checked, and a module the unit would refuse is not written.
 `NEST_KERNEL_TREE` reuses a clone instead of making a new one.
+
+## Gadget by hand
+
+`tools/gadget.sh`, run on the unit over SSH (never the USB shell, which
+drops), swaps the stock gadget for the macropad's: the root shell's port, a
+keyboard, media keys, the Windows wheel and, given an image, the drive.
+Copy it and the module to the unit's `/tmp`, then:
+
+```sh
+sh /tmp/gadget.sh /tmp/usb_f_hid.ko [IMAGE]
+```
+
+There is no way back but a reboot: taking the gadget apart hangs the unit
+(DESIGN.md, phase 2).
