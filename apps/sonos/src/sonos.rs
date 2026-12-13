@@ -249,6 +249,60 @@ pub fn source_of(uri: &str) -> Source {
 
 /// The art's URL, made whole against the speaker; only plain HTTP is
 /// fetched (the unit has no up-to-date TLS roots).
+/// A URI as one query value: everything but RFC 3986's unreserved
+/// characters percent-encoded (a `%` already there included).
+fn percent(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            b => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// Art the speaker fetches itself for a track's URI (`/getaa`, as the
+/// Sonos app does): the way round art that is only on `https://`, or that
+/// a radio track's metadata leaves out.
+fn speaker_art(addr: SocketAddr, track_uri: &str) -> String {
+    format!("http://{addr}/getaa?s=1&u={}", percent(track_uri))
+}
+
+/// A tagged radio line, as SiriusXM (and some others) send in place of
+/// "Artist - Title": `BR P|TYPE=SNG|TITLE Song|ARTIST Artist|ALBUM Album`.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Tagged {
+    /// `SNG` for a song; anything else (a talk segment, an advert) is no song.
+    pub kind: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+}
+
+pub fn tagged(stream: &str) -> Option<Tagged> {
+    if !stream.contains('|') {
+        return None;
+    }
+    let mut t = Tagged::default();
+    let mut any = false;
+    for part in stream.split('|') {
+        let part = part.trim();
+        let field = |key: &str| part.strip_prefix(key).map(|v| clip(v.trim().to_string()));
+        if let Some(v) = part.strip_prefix("TYPE=") {
+            t.kind = v.trim().to_string();
+        } else if let Some(v) = field("TITLE ") {
+            t.title = v;
+        } else if let Some(v) = field("ARTIST ") {
+            t.artist = v;
+        } else if let Some(v) = field("ALBUM ") {
+            t.album = v;
+        } else {
+            continue;
+        }
+        any = true;
+    }
+    any.then_some(t)
+}
+
 fn art_url(addr: SocketAddr, uri: &str) -> Option<String> {
     let uri = uri.trim();
     if uri.starts_with('/') {
@@ -276,8 +330,14 @@ pub fn parse_playback(
     let didl = if didl == "NOT_IMPLEMENTED" { String::new() } else { didl };
     let source = source_of(&uri);
     let field = |name| xml::text(&didl, name).map(clip).unwrap_or_default();
-    let (mut title, mut artist, album) = (field("title"), field("creator"), field("album"));
-    let art = xml::text(&didl, "albumArtURI").and_then(|u| art_url(addr, &u));
+    let (mut title, mut artist, mut album) = (field("title"), field("creator"), field("album"));
+    let given_art = xml::text(&didl, "albumArtURI").filter(|u| !u.trim().is_empty());
+    let mut art = given_art.as_deref().and_then(|u| art_url(addr, u));
+    // Art only on https, or none given for a radio track: the speaker's own.
+    let wants_speaker_art = given_art.is_some() || source == Source::Radio;
+    if art.is_none() && wants_speaker_art && !uri.is_empty() && matches!(source, Source::Music | Source::Radio) {
+        art = Some(speaker_art(addr, &uri));
+    }
     match source {
         Source::Radio => {
             let station = media
@@ -287,18 +347,31 @@ pub fn parse_playback(
                 .unwrap_or_default();
             let stream = field("streamContent");
             let stream = if stream.starts_with("ZPSTR_") { String::new() } else { stream };
-            match stream.split_once(" - ") {
-                Some((a, t)) if !a.trim().is_empty() && !t.trim().is_empty() => {
-                    artist = a.trim().to_string();
-                    title = t.trim().to_string();
-                }
-                _ if !stream.is_empty() => {
-                    title = stream;
-                    artist = station;
-                }
-                _ => {
-                    title = if station.is_empty() { title } else { station };
+            if let Some(t) = tagged(&stream) {
+                // A song: its own title, artist and album. Anything else
+                // (talk, an advert): the station.
+                if (t.kind.is_empty() || t.kind == "SNG") && !t.title.is_empty() {
+                    title = t.title;
+                    artist = if t.artist.is_empty() { station } else { t.artist };
+                    album = t.album;
+                } else {
+                    title = station;
                     artist = String::new();
+                }
+            } else {
+                match stream.split_once(" - ") {
+                    Some((a, t)) if !a.trim().is_empty() && !t.trim().is_empty() => {
+                        artist = a.trim().to_string();
+                        title = t.trim().to_string();
+                    }
+                    _ if !stream.is_empty() => {
+                        title = stream;
+                        artist = station;
+                    }
+                    _ => {
+                        title = if station.is_empty() { title } else { station };
+                        artist = String::new();
+                    }
                 }
             }
         }
@@ -482,6 +555,40 @@ mod tests {
         assert_eq!((p.title.as_str(), p.artist.as_str(), p.source), ("TV", "Living Room", Source::Tv));
         let p = parse_playback(addr(), "Office", STOPPED, &position("", "NOT_IMPLEMENTED"), None, Some(10));
         assert!(p.idle && !p.is_playing);
+    }
+
+    #[test]
+    fn reads_siriusxm() {
+        let didl = r#"<DIDL-Lite><item><dc:title>x-sonosapi-hls:Api%3atune%3aliveAudio%3ahits1</dc:title><r:streamContent>BR P|TYPE=SNG|TITLE Espresso|ARTIST Sabrina Carpenter|ALBUM Espresso</r:streamContent><upnp:albumArtURI>https://albumart.siriusxm.com/x.jpg</upnp:albumArtURI></item></DIDL-Lite>"#;
+        let media = format!(
+            "<CurrentURIMetaData>{}</CurrentURIMetaData>",
+            xml::escape("<DIDL-Lite><item><dc:title>SiriusXM Hits 1 (Ch 2)</dc:title></item></DIDL-Lite>")
+        );
+        let uri = "x-sonosapi-hls:Api%3atune%3aliveAudio%3ahits1?sid=37&flags=8480&sn=1";
+        let p = parse_playback(addr(), "Kitchen", PLAYING, &position(uri, didl), Some(&media), None);
+        assert_eq!(
+            (p.title.as_str(), p.artist.as_str(), p.album.as_str()),
+            ("Espresso", "Sabrina Carpenter", "Espresso")
+        );
+        assert_eq!(p.source, Source::Radio);
+        assert_eq!(
+            p.art_url.as_deref(),
+            Some("http://192.168.1.20:1400/getaa?s=1&u=x-sonosapi-hls%3AApi%253atune%253aliveAudio%253ahits1%3Fsid%3D37%26flags%3D8480%26sn%3D1"),
+            "https art is fetched through the speaker"
+        );
+
+        // Between songs: the channel.
+        let talk = r#"<DIDL-Lite><item><r:streamContent>BR P|TYPE=SPT|TITLE Hits 1 Countdown</r:streamContent></item></DIDL-Lite>"#;
+        let p = parse_playback(addr(), "Kitchen", PLAYING, &position(uri, talk), Some(&media), None);
+        assert_eq!((p.title.as_str(), p.artist.as_str()), ("SiriusXM Hits 1 (Ch 2)", ""));
+    }
+
+    #[test]
+    fn tagged_lines() {
+        assert_eq!(tagged("Nina Simone - Feeling Good"), None);
+        assert_eq!(tagged("a|b"), None);
+        let t = tagged("TYPE=SNG|TITLE A|B Side|ARTIST X").unwrap();
+        assert_eq!((t.kind.as_str(), t.title.as_str(), t.artist.as_str()), ("SNG", "A", "X"));
     }
 
     #[test]
