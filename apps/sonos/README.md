@@ -60,10 +60,10 @@ cargo run -p sonos -- --real       # browser, your own speakers
 cargo test -p sonos
 cargo run -p sonos --example shots -- /tmp/shots   # PNGs of each screen
 
-sh crates/launcher/build-unit.sh   # or, for this app alone:
-cargo zigbuild --profile thermostat --target armv7-unknown-linux-musleabihf -p sonos
+sh crates/launcher/build-unit.sh sonos sonos
+# pack names the program after its file, and app.json runs bin/sonos:
 cargo run -p launcher --bin nest-app -- pack apps/sonos/package \
-    --program target/armv7-unknown-linux-musleabihf/thermostat/sonos
+    --program .work/surface-target/armv7-unknown-linux-musleabihf/thermostat/sonos
 cargo run -p launcher --bin nest-app -- install UNIT_ADDRESS sonos-0.1.0.nestapp
 ```
 
