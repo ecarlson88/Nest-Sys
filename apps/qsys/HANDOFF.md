@@ -160,25 +160,6 @@ unit will tell.
   watchdog on host silence, or the break) is unknown. So reading the
   sensors without nlclient means speaking the host's side; next, learn it
   by tracing nlclient's reads and writes on `ttymxc5` while it runs.
-- **A freshly powered base sends no sensor frames [verified, 2026-12-13,
-  a second unit]:** a 3rd-gen head on 6.5-14 with the launcher installed
-  (so nlclient never ran), pushed onto a house base at 24 V AC with its
-  HVAC wired, `ttymxc5` read-only (`stty` as above, then `cat`) for 120 s.
-  The base sent `*HVAC power up` (type `0x01`), its firmware
-  `1.5.35 2021-07-18 03:10:43 K` (the sacrificial base has 1.5.39),
-  `0x04` (`01 01 01 00 00 00 00 00 00 00 01 00 00`), `0x09`
-  (`01 01 00 00 01 01 00 00 00 00 00 00 00 00 00`) and the line
-  `*sense 07cb 0999 0000 0000 0000 0000 0000 0000 07c0 07bc 07b8; detect 0654 09cd`,
-  then nothing but the same `0x04` and `0x09` again about 60 s later. **No
-  `0x0a`, `0x15` or `0x16` at all**, through a hand waved in front, a walk
-  out of view and back and the front covered. So the `0x0a`/`0x15`
-  streamed in the 2026-11-21 capture were most likely left running by
-  nlclient before it was stopped: a base nobody has started does not
-  report the sensors. Reading them needs the host's start-up (the
-  set-up burst below), which writes to the base: try it on a bench base
-  powered by a 24 V AC transformer on R and C only, never on a base wired
-  to an HVAC system. Nothing was written to the port, and the HVAC did
-  nothing during the test.
 - **Stopping nlclient lets the unit sleep and SSH die [seen again,
   2026-11-21]:** after the capture SSH reset and then timed out until Erik
   woke the unit at the ring; nlclient was found running afterwards.
