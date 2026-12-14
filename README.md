@@ -28,7 +28,7 @@ the click to choose one.
 | Timer app                 | Built and tested on a computer. Not yet tried on a unit.                   |
 | Q-SYS app                 | Runs on a unit. Tried against Designer's emulation only, no real Core.     |
 | Spotify app               | Runs on a unit: sign-in, playback and volume work. A few checks left.      |
-| Sonos app                 | Tested on a computer against a fake household. Not yet tried on a unit.    |
+| Sonos app                 | Runs on a unit with real speakers, grouped rooms included.                 |
 | Macropad app              | Runs on a unit: keys, volume and the drive work. Packed by hand.           |
 | Planned apps              | Issues with their notes: OpenAVC, Crestron, Extron, …                      |
 
