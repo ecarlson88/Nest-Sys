@@ -5,8 +5,9 @@ pause, skip and set its volume with the ring. It talks to the speakers
 directly over Sonos's local control on port 1400, the same one the Sonos
 app and Home Assistant use: no account, no sign-in, no cloud.
 
-**State:** built and tested on a computer, against a made-up household
-(`src/fake.rs`). Not yet tried on a unit or with real speakers.
+**State:** runs on a unit with real speakers, single and grouped rooms
+alike. Its tests run on a computer against a made-up household
+(`src/fake.rs`).
 
 ## Using it
 
