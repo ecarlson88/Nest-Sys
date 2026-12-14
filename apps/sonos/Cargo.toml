@@ -1,0 +1,21 @@
+[package]
+name = "sonos"
+version = "0.1.0"
+edition.workspace = true
+description = "A Sonos remote for the Nest launcher: pick a room, then play, pause, skip and set its volume over Sonos's local UPnP control"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "sonos"
+path = "src/main.rs"
+
+[dependencies]
+nest-ui = { path = "../../crates/nest-ui" }
+png = "0.17"
+serde_json = "1"
+zune-jpeg = { version = "0.5", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+tempfile = "3"
