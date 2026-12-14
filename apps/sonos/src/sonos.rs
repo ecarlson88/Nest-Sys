@@ -63,6 +63,9 @@ impl Group {
 pub enum Source {
     /// A queue, a service's track, AirPlay or Spotify Connect: can skip.
     Music,
+    /// A podcast or audiobook episode: seeks back 10 s and ahead 30 s in
+    /// place of skipping.
+    Podcast,
     Radio,
     Tv,
     LineIn,
@@ -98,6 +101,18 @@ impl Playback {
 
     pub fn can_skip(&self) -> bool {
         self.source == Source::Music
+    }
+
+    /// Whether previous and next move within the episode instead.
+    pub fn can_seek(&self) -> bool {
+        self.source == Source::Podcast && self.duration_ms > 0
+    }
+
+    /// Where a seek by `delta_ms` from `at_ms` lands: within the episode,
+    /// short of its very end (which would end it).
+    pub fn seek_target(&self, at_ms: u64, delta_ms: i64) -> u64 {
+        let last = self.duration_ms.saturating_sub(1_000);
+        (at_ms as i64 + delta_ms).clamp(0, last as i64) as u64
     }
 
     /// Progress at `now_ms` for a reply received at `at_ms`: counts up while
@@ -331,14 +346,26 @@ pub fn parse_playback(
     let uri = xml::text(position, "TrackURI").unwrap_or_default();
     let didl = xml::text(position, "TrackMetaData").unwrap_or_default();
     let didl = if didl == "NOT_IMPLEMENTED" { String::new() } else { didl };
-    let source = source_of(&uri);
     let field = |name| xml::text(&didl, name).map(clip).unwrap_or_default();
+    let class = field("class");
+    let show = field("podcast");
+    let source = match source_of(&uri) {
+        // Pocket Casts, Amazon Music and others mark an episode so.
+        Source::Music if class.contains("podcast") || class.contains("audioBook") || !show.is_empty() => {
+            Source::Podcast
+        }
+        s => s,
+    };
     let (mut title, mut artist, mut album) = (field("title"), field("creator"), field("album"));
+    if source == Source::Podcast && !show.is_empty() {
+        // The show, not its publisher ("iHeartPodcasts").
+        artist = show;
+    }
     let given_art = xml::text(&didl, "albumArtURI").filter(|u| !u.trim().is_empty());
     let mut art = given_art.as_deref().and_then(|u| art_url(addr, u));
     // Art only on https, or none given for a radio track: the speaker's own.
     let wants_speaker_art = given_art.is_some() || source == Source::Radio;
-    let can_ask_speaker = !uri.is_empty() && matches!(source, Source::Music | Source::Radio);
+    let can_ask_speaker = !uri.is_empty() && matches!(source, Source::Music | Source::Podcast | Source::Radio);
     if art.is_none() && wants_speaker_art && can_ask_speaker {
         art = Some(speaker_art(addr, &uri));
     }
@@ -390,7 +417,7 @@ pub fn parse_playback(
             title = "Line-In".into();
             artist = room.to_string();
         }
-        Source::Music => {}
+        Source::Music | Source::Podcast => {}
     }
     // A URI that is a stream's address is no title.
     if title.contains("://") || title.starts_with("x-") {
@@ -406,7 +433,7 @@ pub fn parse_playback(
         source,
         is_playing: matches!(state.as_str(), "PLAYING" | "TRANSITIONING"),
         progress_ms: parse_time(&xml::text(position, "RelTime").unwrap_or_default()),
-        duration_ms: if source == Source::Music {
+        duration_ms: if matches!(source, Source::Music | Source::Podcast) {
             parse_time(&xml::text(position, "TrackDuration").unwrap_or_default())
         } else {
             0
@@ -441,6 +468,14 @@ pub enum Command {
     Previous,
     /// The group's volume, 0 to 100.
     Volume(u8),
+    /// To this point in the track (milliseconds).
+    Seek(u64),
+}
+
+/// Milliseconds as UPnP writes a time, "1:02:03".
+pub fn format_time(ms: u64) -> String {
+    let s = ms / 1000;
+    format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
 }
 
 pub fn command(addr: SocketAddr, c: Command) -> Result<(), SoapError> {
@@ -449,6 +484,7 @@ pub fn command(addr: SocketAddr, c: Command) -> Result<(), SoapError> {
         Command::Pause => soap(addr, AV, "Pause", &[INSTANCE]),
         Command::Next => soap(addr, AV, "Next", &[INSTANCE]),
         Command::Previous => soap(addr, AV, "Previous", &[INSTANCE]),
+        Command::Seek(ms) => soap(addr, AV, "Seek", &[INSTANCE, ("Unit", "REL_TIME"), ("Target", &format_time(ms))]),
         Command::Volume(v) => {
             // The snapshot keeps the members' levels in proportion as the
             // group's moves; Sonos's own app takes one before each change.
@@ -610,6 +646,56 @@ mod tests {
         let didl = r#"<DIDL-Lite><item><dc:title>T</dc:title><upnp:albumArtURI>/getaa?s=1&amp;u=x</upnp:albumArtURI></item></DIDL-Lite>"#;
         let p = parse_playback(addr(), "Kitchen", PLAYING, &position("x-sonos-spotify:1", didl), None, None);
         assert_eq!(p.art_fallback, None);
+    }
+
+    /// As speakers sent them (2026-12-13): Pocket Casts, with a publisher
+    /// as creator, and without one.
+    #[test]
+    fn reads_podcasts() {
+        let sysk = r#"<DIDL-Lite><item id="-1"><res duration="1:11:32">x-sonos-http:podcast%3aepisode%3auuid%3ae387.mp3?sid=201&amp;flags=24616&amp;sn=6</res><r:streamContent></r:streamContent><upnp:albumArtURI>/getaa?s=1&amp;u=x-sonos-http%3apodcast</upnp:albumArtURI><dc:title>Selects: How the Voyager Golden Records Work</dc:title><upnp:class>object.item.audioItem.podcast</upnp:class><dc:creator>iHeartPodcasts</dc:creator><r:podcast>Stuff You Should Know</r:podcast><r:releaseDate>2026-12-12T10:00:00Z</r:releaseDate></item></DIDL-Lite>"#;
+        let uri = "x-sonos-http:podcast%3aepisode%3auuid%3ae387.mp3?sid=201&flags=24616&sn=6";
+        let pos = position(uri, sysk).replace("0:04:00", "1:11:32");
+        let p = parse_playback(addr(), "Kitchen", PLAYING, &pos, None, None);
+        assert_eq!(p.source, Source::Podcast);
+        assert_eq!(
+            (p.title.as_str(), p.artist.as_str()),
+            ("Selects: How the Voyager Golden Records Work", "Stuff You Should Know")
+        );
+        assert_eq!(p.duration_ms, 4_292_000);
+        assert!(p.can_seek() && !p.can_skip());
+        assert_eq!(p.art_url.as_deref(), Some("http://192.168.1.20:1400/getaa?s=1&u=x-sonos-http%3apodcast"));
+
+        let crime = sysk
+            .replace("<dc:creator>iHeartPodcasts</dc:creator>", "")
+            .replace("Stuff You Should Know", "Crime Junkie");
+        let p = parse_playback(addr(), "Kitchen", PLAYING, &position(uri, &crime), None, None);
+        assert_eq!(p.artist, "Crime Junkie");
+    }
+
+    #[test]
+    fn seeks_stay_inside_the_episode() {
+        let p = Playback { source: Source::Podcast, duration_ms: 100_000, ..playback() };
+        assert_eq!(p.seek_target(50_000, 30_000), 80_000);
+        assert_eq!(p.seek_target(5_000, -10_000), 0);
+        assert_eq!(p.seek_target(95_000, 30_000), 99_000);
+        assert_eq!(format_time(4_292_000), "1:11:32");
+        assert_eq!(format_time(300_999), "0:05:00");
+    }
+
+    fn playback() -> Playback {
+        Playback {
+            title: String::new(),
+            artist: String::new(),
+            album: String::new(),
+            art_url: None,
+            art_fallback: None,
+            source: Source::Music,
+            is_playing: true,
+            progress_ms: 0,
+            duration_ms: 0,
+            volume: None,
+            idle: false,
+        }
     }
 
     #[test]

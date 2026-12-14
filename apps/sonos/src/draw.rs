@@ -48,8 +48,15 @@ pub fn control_at(c: Control) -> (f32, f32) {
     }
 }
 
+/// In remote mode the volume arc rings the face: rows stay inside it.
+pub const REMOTE_ROW_MARGIN: f32 = C - (look::EDGE_R - look::EDGE_W / 2.0) + 6.0;
+
 fn row(canvas: &mut Canvas, text: &str, y: f32, size: f32, w: Weight, rgb: u32) {
-    let width = chord(y, ROW_MARGIN);
+    row_in(canvas, text, y, size, w, rgb, ROW_MARGIN);
+}
+
+fn row_in(canvas: &mut Canvas, text: &str, y: f32, size: f32, w: Weight, rgb: u32, margin: f32) {
+    let width = chord(y, margin);
     let fitted = canvas.fonts.fit(text, size, w, width);
     canvas.text_centred(C, y, &fitted, size, w, width, rgb);
 }
@@ -131,9 +138,10 @@ pub fn draw(app: &App, canvas: &mut Canvas, now_ms: u64) {
 /// many presses do what, along the bottom.
 fn remote(app: &App, canvas: &mut Canvas, now_ms: u64, room: &str) {
     let Some(p) = app.playback() else { return };
-    row(canvas, room, ROOM_Y, ROOM_SIZE, Weight::Bold, ACCENT);
-    row(canvas, &p.artist, ARTIST_Y, ARTIST_SIZE, Weight::Regular, DIM);
-    row(canvas, &p.title, TRACK_Y, TRACK_SIZE, Weight::Bold, FG);
+    let m = REMOTE_ROW_MARGIN;
+    row_in(canvas, room, ROOM_Y, ROOM_SIZE, Weight::Bold, ACCENT, m);
+    row_in(canvas, &p.artist, ARTIST_Y, ARTIST_SIZE, Weight::Regular, DIM, m);
+    row_in(canvas, &p.title, TRACK_Y, TRACK_SIZE, Weight::Bold, FG, m);
     let (cx, cy) = REMOTE_ART;
     let turning = app.volume_shown(now_ms);
     let fade = if turning { VOLUME_FADE } else { 1.0 };
@@ -161,7 +169,7 @@ fn remote(app: &App, canvas: &mut Canvas, now_ms: u64, room: &str) {
     // One press, two, three: what each does, the one about to happen (or
     // just done) lit.
     let lit = Gesture::of(app.presses()).or(app.did(now_ms));
-    let skip = p.can_skip();
+    let skip = p.can_skip() || p.can_seek();
     for (i, (g, c)) in [
         (Gesture::PlayPause, Control::PlayPause),
         (Gesture::Next, Control::Next),
@@ -177,7 +185,11 @@ fn remote(app: &App, canvas: &mut Canvas, now_ms: u64, room: &str) {
             canvas.disc(x, LEGEND_Y, 22.0, ACCENT);
             rgb = BG;
         }
-        icon_at(canvas, c, p.is_playing, x, LEGEND_Y, rgb, 0.62);
+        if p.can_seek() && c != Control::PlayPause {
+            seek_icon(canvas, c == Control::Next, x, LEGEND_Y, rgb, 0.72);
+        } else {
+            icon_at(canvas, c, p.is_playing, x, LEGEND_Y, rgb, 0.62);
+        }
         for d in 0..=i {
             let dx = (d as f32 - i as f32 / 2.0) * 9.0;
             canvas.disc(x + dx, LEGEND_Y + 30.0, 2.8, if able { DIM } else { DIM2 });
@@ -221,7 +233,11 @@ fn playing(app: &App, canvas: &mut Canvas, now_ms: u64, focus: Option<Control>, 
             canvas.disc(x, y, SELECT_R, ACCENT);
             rgb = BG;
         }
-        icon(canvas, c, p.is_playing, x, y, rgb);
+        if p.can_seek() && matches!(c, Control::Previous | Control::Next) {
+            seek_icon(canvas, c == Control::Next, x, y, rgb, 1.0);
+        } else {
+            icon(canvas, c, p.is_playing, x, y, rgb);
+        }
     }
     if volume_mode {
         let level = p.volume.unwrap_or(0);
@@ -233,7 +249,7 @@ fn playing(app: &App, canvas: &mut Canvas, now_ms: u64, focus: Option<Control>, 
 /// With no art: a note, a mast or a screen in the empty disc.
 fn source_mark(canvas: &mut Canvas, source: Source, (x, y): (f32, f32), rgb: u32) {
     match source {
-        Source::Music => {
+        Source::Music | Source::Podcast => {
             canvas.disc(x - 12.0, y + 22.0, 14.0, rgb);
             canvas.line(x + 1.0, y + 22.0, x + 1.0, y - 34.0, 5.0, rgb);
             canvas.line(x + 1.0, y - 34.0, x + 22.0, y - 22.0, 5.0, rgb);
@@ -267,6 +283,19 @@ fn level_label(canvas: &mut Canvas, level: u8, y: f32) {
 
 fn icon(canvas: &mut Canvas, c: Control, is_playing: bool, x: f32, y: f32, rgb: u32) {
     icon_at(canvas, c, is_playing, x, y, rgb, 1.0);
+}
+
+/// A podcast's seek: a round arrow with its seconds inside, clockwise and
+/// 30 ahead, or anticlockwise and 10 back.
+fn seek_icon(canvas: &mut Canvas, ahead: bool, x: f32, y: f32, rgb: u32, k: f32) {
+    let r = 15.0 * k;
+    // The circle open at the top, its arrowhead there pointing the way it turns.
+    canvas.arc(x, y, r, 3.0 * k, -60.0, 300.0, rgb);
+    let tip_y = y - r;
+    let (back, point) = if ahead { (x - 1.0 * k, x + 7.0 * k) } else { (x + 1.0 * k, x - 7.0 * k) };
+    canvas.triangle((back, tip_y - 6.0 * k), (point, tip_y), (back, tip_y + 6.0 * k), rgb);
+    let label = if ahead { "30" } else { "10" };
+    canvas.text_centred(x, y + 1.0 * k, label, 13.0 * k, Weight::Bold, 2.0 * r, rgb);
 }
 
 /// A control's icon, `k` times its usual size.

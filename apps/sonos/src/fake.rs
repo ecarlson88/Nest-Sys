@@ -19,6 +19,9 @@ struct Track {
     seconds: u64,
 }
 
+/// The fake podcast episode's length.
+const PODCAST_SECONDS: u64 = 4_292;
+
 const TRACKS: [Track; 3] = [
     Track { title: "Time (You and I)", artist: "Khruangbin", album: "Mordechai", seconds: 247 },
     Track { title: "So We Won't Forget", artist: "Khruangbin", album: "Mordechai", seconds: 229 },
@@ -37,6 +40,8 @@ pub struct Room {
     since: Instant,
     /// Radio instead of the queue.
     pub radio: bool,
+    /// A podcast episode instead of the queue.
+    pub podcast: bool,
     /// Every action asked of this room, in order.
     pub log: Vec<String>,
     /// Refuse to answer at all (the speaker unplugged).
@@ -44,9 +49,17 @@ pub struct Room {
 }
 
 impl Room {
-    fn position(&self) -> Duration {
+    fn seconds(&self) -> u64 {
+        if self.podcast {
+            PODCAST_SECONDS
+        } else {
+            TRACKS[self.track].seconds
+        }
+    }
+
+    pub fn position(&self) -> Duration {
         let p = if self.playing { self.position + self.since.elapsed() } else { self.position };
-        p.min(Duration::from_secs(TRACKS[self.track].seconds))
+        p.min(Duration::from_secs(self.seconds()))
     }
 
     fn set_playing(&mut self, playing: bool) {
@@ -82,6 +95,7 @@ impl Household {
                 position: Duration::from_secs(30),
                 since: Instant::now(),
                 radio: false,
+                podcast: false,
                 log: Vec::new(),
                 silent: false,
             };
@@ -191,6 +205,15 @@ fn serve(house: &Household, i: usize, mut stream: TcpStream) -> std::io::Result<
                     xml::escape(didl)
                 ))
             }
+            "GetPositionInfo" if r.podcast => {
+                let didl = "<DIDL-Lite><item><dc:title>How the Voyager Golden Records Work</dc:title><upnp:class>object.item.audioItem.podcast</upnp:class><dc:creator>iHeartPodcasts</dc:creator><r:podcast>Stuff You Should Know</r:podcast><upnp:albumArtURI>/getaa?s=1&amp;u=podcast</upnp:albumArtURI></item></DIDL-Lite>";
+                Some(format!(
+                    "<TrackURI>x-sonos-http:podcast%3aepisode.mp3?sid=201</TrackURI><TrackDuration>{}</TrackDuration><RelTime>{}</RelTime><TrackMetaData>{}</TrackMetaData>",
+                    hms(Duration::from_secs(PODCAST_SECONDS)),
+                    hms(r.position()),
+                    xml::escape(didl)
+                ))
+            }
             "GetPositionInfo" => {
                 let t = &TRACKS[r.track];
                 let didl = format!(
@@ -227,6 +250,12 @@ fn serve(house: &Household, i: usize, mut stream: TcpStream) -> std::io::Result<
                 Some(String::new())
             }
             "Next" | "Previous" if r.radio => None,
+            "Seek" => {
+                let to = xml::text(&body, "Target").map(|t| crate::sonos::parse_time(&t)).unwrap_or(0);
+                r.position = Duration::from_millis(to);
+                r.since = Instant::now();
+                Some(String::new())
+            }
             "Next" => {
                 r.skip(1);
                 Some(String::new())

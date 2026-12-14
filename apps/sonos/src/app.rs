@@ -65,6 +65,9 @@ pub enum Screen {
     Remote,
 }
 
+/// A podcast's previous and next: back 10 s, ahead 30 s.
+pub const SEEK_BACK_MS: i64 = 10_000;
+pub const SEEK_AHEAD_MS: i64 = 30_000;
 /// Presses this close together count as one gesture (a double or triple).
 pub const PRESS_GAP_MS: u64 = 450;
 /// How long remote mode shows what a gesture did, and the volume after a turn.
@@ -291,11 +294,12 @@ impl App {
     }
 
     /// The controls the ring steps through, left round the bottom to the
-    /// right: no skipping on radio or TV, no volume on a fixed-volume speaker.
+    /// right: no skipping on radio or TV (a podcast's previous and next seek
+    /// instead), no volume on a fixed-volume speaker.
     pub fn ring_controls(&self) -> Vec<Control> {
         let p = self.current.as_ref();
         let volume = p.is_some_and(|p| p.volume.is_some());
-        let skip = p.is_some_and(Playback::can_skip);
+        let skip = p.is_some_and(|p| p.can_skip() || p.can_seek());
         [Control::Volume, Control::Previous, Control::PlayPause, Control::Next, Control::Rooms]
             .into_iter()
             .filter(|&c| match c {
@@ -364,8 +368,8 @@ impl App {
         match self.screen() {
             Screen::Playing { focus } => match focus {
                 Control::PlayPause => self.toggle_play(now_ms),
-                Control::Previous => self.command(Command::Previous, now_ms),
-                Control::Next => self.command(Command::Next, now_ms),
+                Control::Previous => self.previous(now_ms),
+                Control::Next => self.next(now_ms),
                 Control::Volume => self.volume_mode = true,
                 Control::Rooms => self.open_rooms(now_ms),
             },
@@ -459,7 +463,7 @@ impl App {
 
     /// A run of presses in remote mode, once no more came.
     fn gesture(&mut self, g: Gesture, now_ms: u64) {
-        let skip = self.current.as_ref().is_some_and(Playback::can_skip);
+        let skip = self.current.as_ref().is_some_and(|p| p.can_skip() || p.can_seek());
         match g {
             Gesture::PlayPause => self.toggle_play(now_ms),
             Gesture::Next | Gesture::Previous if !skip => {
@@ -467,10 +471,36 @@ impl App {
                 self.sounds.push(Sound::End);
                 return;
             }
-            Gesture::Next => self.command(Command::Next, now_ms),
-            Gesture::Previous => self.command(Command::Previous, now_ms),
+            Gesture::Next => self.next(now_ms),
+            Gesture::Previous => self.previous(now_ms),
         }
         self.did = Some((g, now_ms + SHOW_MS));
+    }
+
+    /// Back 10 s in a podcast; else the previous track.
+    fn previous(&mut self, now_ms: u64) {
+        if !self.seek(-SEEK_BACK_MS, now_ms) {
+            self.command(Command::Previous, now_ms);
+        }
+    }
+
+    /// Ahead 30 s in a podcast; else the next track.
+    fn next(&mut self, now_ms: u64) {
+        if !self.seek(SEEK_AHEAD_MS, now_ms) {
+            self.command(Command::Next, now_ms);
+        }
+    }
+
+    /// Moves within a podcast episode, shown at once; false if not one.
+    fn seek(&mut self, delta_ms: i64, now_ms: u64) -> bool {
+        let received_ms = self.received_ms;
+        let Some(p) = self.current.as_mut().filter(|p| p.can_seek()) else { return false };
+        let to = p.seek_target(p.progress_at(received_ms, now_ms), delta_ms);
+        p.progress_ms = to;
+        self.received_ms = now_ms;
+        self.poller.track_ends_at(p.ends_at(now_ms));
+        self.command(Command::Seek(to), now_ms);
+        true
     }
 
     fn command(&mut self, command: Command, now_ms: u64) {
