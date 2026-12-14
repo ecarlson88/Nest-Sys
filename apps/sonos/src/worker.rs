@@ -139,21 +139,36 @@ fn art(url: &str) -> Result<nest_ui::canvas::Image, String> {
     for _ in 0..=REDIRECTS {
         let rest = url.strip_prefix("http://").ok_or_else(|| format!("art: not plain http: {url}"))?;
         let (hostport, path) = rest.split_once('/').map_or((rest, "/".to_string()), |(h, p)| (h, format!("/{p}")));
-        let addr: SocketAddr = match hostport.parse() {
-            Ok(a) => a,
+        let addrs: Vec<SocketAddr> = match hostport.parse() {
+            Ok(a) => vec![a],
             Err(_) => {
                 use std::net::ToSocketAddrs;
                 let with_port = if hostport.contains(':') { hostport.to_string() } else { format!("{hostport}:80") };
-                with_port
-                    .to_socket_addrs()
-                    .map_err(|e| format!("art: {hostport}: {e}"))?
-                    .next()
-                    .ok_or("art: no address")?
+                let mut all: Vec<SocketAddr> =
+                    with_port.to_socket_addrs().map_err(|e| format!("art: {hostport}: {e}"))?.collect();
+                // The unit's network is IPv4: its addresses first, the rest after.
+                all.sort_by_key(|a| !a.is_ipv4());
+                all
             }
         };
+        if addrs.is_empty() {
+            return Err(format!("art: {hostport}: no address"));
+        }
         let headers = [("Host", hostport)];
-        let r = http::request(addr, "GET", &path, &headers, b"", Duration::from_secs(5), crate::art::ART_MAX_BYTES)
-            .map_err(|e| format!("art: {hostport}: {e:?}"))?;
+        let mut answer = None;
+        let mut last = None;
+        for addr in addrs.into_iter().take(4) {
+            match http::request(addr, "GET", &path, &headers, b"", Duration::from_secs(5), crate::art::ART_MAX_BYTES) {
+                Ok(r) => {
+                    answer = Some(r);
+                    break;
+                }
+                // Another address may answer where this one would not connect.
+                Err(e @ http::Error::Net(_)) => last = Some(e),
+                Err(e) => return Err(format!("art: {hostport}: {e:?}")),
+            }
+        }
+        let r = answer.ok_or_else(|| format!("art: {hostport}: {:?}", last.expect("one address was tried")))?;
         match (r.status, r.location) {
             (200, _) => return crate::art::decode(&r.body),
             (301 | 302 | 303 | 307 | 308, Some(to)) => {
@@ -209,6 +224,14 @@ mod tests {
         assert!(art(&format!("http://127.0.0.1:{port}/art.jpg")).is_err(), "the server wants its name");
         assert!(art(&format!("http://localhost:{port}/old")).is_ok(), "a redirect");
         assert!(art(&format!("http://localhost:{port}/https")).is_err(), "no https");
+    }
+
+    #[test]
+    fn a_name_with_an_address_that_refuses_tries_the_next() {
+        // "localhost" is ::1 and 127.0.0.1 on many machines, ::1 first on
+        // some; the server is on 127.0.0.1 only.
+        let port = art_server();
+        assert!(art(&format!("http://localhost:{port}/art.jpg")).is_ok());
     }
 
     #[test]
