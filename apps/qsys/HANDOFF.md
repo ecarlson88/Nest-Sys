@@ -167,9 +167,9 @@ unit will tell.
   The base sent `*HVAC power up` (type `0x01`), its firmware
   `1.5.35 2021-07-18 03:10:43 K` (the sacrificial base has 1.5.39),
   `0x04` (`01 01 01 00 00 00 00 00 00 00 01 00 00`), `0x09`
-  (`01 01 00 00 01 01 00 00 00 00 00 00 00 00 00`) and `*sense 07cb 0999
-  0000 0000 0000 0000 0000 0000 07c0 07bc 07b8; detect 0654 09cd`, then
-  nothing but the same `0x04` and `0x09` again about 60 s later. **No
+  (`01 01 00 00 01 01 00 00 00 00 00 00 00 00 00`) and the line
+  `*sense 07cb 0999 0000 0000 0000 0000 0000 0000 07c0 07bc 07b8; detect 0654 09cd`,
+  then nothing but the same `0x04` and `0x09` again about 60 s later. **No
   `0x0a`, `0x15` or `0x16` at all**, through a hand waved in front, a walk
   out of view and back and the front covered. So the `0x0a`/`0x15`
   streamed in the 2026-11-21 capture were most likely left running by
