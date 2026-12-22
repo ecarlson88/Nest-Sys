@@ -9,6 +9,8 @@ pub mod fake;
 pub mod http;
 pub mod net;
 pub mod poll;
+pub mod qr;
 pub mod settings;
+pub mod setup;
 pub mod volume;
 pub mod worker;
