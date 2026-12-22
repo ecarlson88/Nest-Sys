@@ -26,6 +26,8 @@ pub const PLAYERS_EVERY_MS: u64 = 30_000;
 /// A turn of this many detents within FAST_WINDOW_MS moves a list by letter.
 pub const FAST_DETENTS: i32 = 4;
 pub const FAST_WINDOW_MS: u64 = 150;
+/// How long a fast jump's letter shows.
+pub const LETTER_MS: u64 = 600;
 /// Art asked for at this size, in pixels a side.
 pub const ART_SIZE: u32 = 200;
 
@@ -124,6 +126,10 @@ pub struct App {
     art_failed: Option<String>,
     /// The letters asked for, and of which list.
     letters_asked: Option<(u64, List)>,
+    /// When the last fast turn jumped a list.
+    jumped_ms: Option<u64>,
+    /// Since when the click is held: the exit arc shows.
+    held_ms: Option<u64>,
 }
 
 impl App {
@@ -165,6 +171,8 @@ impl App {
             art_asked: None,
             art_failed: None,
             letters_asked: None,
+            jumped_ms: None,
+            held_ms: None,
         }
     }
 
@@ -296,6 +304,21 @@ impl App {
         Some(((at + gone).min(duration), duration))
     }
 
+    /// Since when the click is held, for the exit arc; a hold only exits.
+    pub fn held_ms(&self) -> Option<u64> {
+        self.held_ms
+    }
+
+    /// The letter a fast turn just jumped to, while it shows.
+    pub fn jump_letter(&self, now_ms: u64) -> Option<char> {
+        let shown = self.jumped_ms.is_some_and(|at| now_ms.saturating_sub(at) < LETTER_MS);
+        if shown && self.screen() == Screen::Menu {
+            self.browse.jumped()
+        } else {
+            None
+        }
+    }
+
     pub fn light(&self, now_ms: u64) -> Light {
         match self.screen_off_ms {
             Some(ms) if now_ms.saturating_sub(self.touched_ms) >= ms => Light::Off,
@@ -329,7 +352,9 @@ impl App {
                 self.gear.clear();
             }
             Event::Click if !self.waking => self.click(now_ms),
-            Event::Click | Event::Up | Event::Hold => {}
+            Event::Click => {}
+            Event::Hold => self.held_ms = Some(now_ms),
+            Event::Up => self.held_ms = None,
             Event::LongHold => self.quit = true,
         }
     }
@@ -374,6 +399,7 @@ impl App {
                 if steps != 0 {
                     let was = self.browse.top().at;
                     let need = self.browse.turn(steps, fast);
+                    self.jumped_ms = fast.then_some(now_ms);
                     if self.browse.top().at != was {
                         self.sounds.push(Sound::Tick);
                     } else if need.is_none() {
