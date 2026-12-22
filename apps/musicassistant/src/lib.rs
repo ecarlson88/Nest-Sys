@@ -7,6 +7,7 @@ pub mod art;
 pub mod browse;
 pub mod credentials;
 pub mod discover;
+pub mod draw;
 pub mod fake;
 pub mod http;
 pub mod keyboard;
