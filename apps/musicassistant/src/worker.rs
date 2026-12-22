@@ -129,7 +129,9 @@ fn handle(state: &mut State, request: &Request) -> Outcome {
         Request::Players => call(state, "players/all", json!({}), api::TIMEOUT)
             .map_or_else(failed, |v| Outcome::Players(api::players(&v))),
         Request::Poll(id) => call(state, "players/get", json!({ "player_id": id }), api::TIMEOUT)
-            .map_or_else(failed, |v| Outcome::Player(api::player(&v))),
+            // One the player list would leave out (grouped under another,
+            // hidden, unavailable) is no longer one to control.
+            .map_or_else(failed, |v| Outcome::Player(api::players(&json!([v])).pop())),
         Request::Command { player, command } => {
             let (name, args) = command_call(player, command);
             call(state, name, args, api::TIMEOUT).map_or_else(failed, |_| Outcome::Done)
