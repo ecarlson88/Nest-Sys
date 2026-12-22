@@ -29,6 +29,7 @@ the click to choose one.
 | Q-SYS app                 | Runs on a unit. Tried against Designer's emulation only, no real Core.     |
 | Spotify app               | Runs on a unit: sign-in, playback and volume work. A few checks left.      |
 | Sonos app                 | Runs on a unit with real speakers, grouped rooms included.                 |
+| Music Assistant app       | Built and tested on a computer. Not yet tried on a unit.                   |
 | Macropad app              | Runs on a unit: keys, volume and the drive work. Packed by hand.           |
 | Planned apps              | Issues with their notes: OpenAVC, Crestron, Extron, …                      |
 
@@ -135,11 +136,11 @@ Nest-Sys problems to unfr0zen.
 - Modifying the thermostat voids its warranty.
 - Nest-Sys is not affiliated with, endorsed or sponsored by Google LLC, Nest
   Labs, the unfr0zen project, or the makers of the products its apps control:
-  Spotify AB (Spotify), QSC, LLC (Q-SYS) and Sonos, Inc. (Sonos). Nest and
-  Nest Learning Thermostat are trademarks of Google LLC; Spotify is a
-  trademark of Spotify AB; Q-SYS is a trademark of QSC, LLC; Sonos is a
-  trademark of Sonos, Inc. Other product names are trademarks of
-  their owners.
+  Spotify AB (Spotify), QSC, LLC (Q-SYS), Sonos, Inc. (Sonos) and the Music
+  Assistant project. Nest and Nest Learning Thermostat are trademarks of
+  Google LLC; Spotify is a trademark of Spotify AB; Q-SYS is a trademark of
+  QSC, LLC; Sonos is a trademark of Sonos, Inc. Other product names are
+  trademarks of their owners.
 
 ## License
 
