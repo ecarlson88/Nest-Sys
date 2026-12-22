@@ -2,6 +2,13 @@
 //! machine and its parts, kept apart from the screen, ring, clock and
 //! network so that tests can drive them.
 pub mod api;
+pub mod art;
 pub mod credentials;
+pub mod discover;
+pub mod fake;
 pub mod http;
+pub mod net;
+pub mod poll;
 pub mod settings;
+pub mod volume;
+pub mod worker;
