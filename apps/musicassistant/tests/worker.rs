@@ -146,3 +146,13 @@ fn nothing_to_find_is_not_found() {
     assert_eq!(ask(&w, Request::Find(Some("127.0.0.1:1".into()))), Outcome::Failed(Problem::NotFound));
     assert_eq!(ask(&w, Request::Players), Outcome::Failed(Problem::Gone));
 }
+
+#[test]
+fn a_player_in_another_group_or_hidden_polls_as_gone() {
+    let (s, w) = start();
+    assert_eq!(ask(&w, Request::Poll(fake::DINING.into())), Outcome::Player(None));
+    assert_eq!(ask(&w, Request::Poll(fake::BATH.into())), Outcome::Player(None));
+    assert_eq!(ask(&w, Request::Poll("nobody".into())), Outcome::Player(None));
+    s.players().iter_mut().find(|p| p.id == fake::KITCHEN).unwrap().synced_to = Some(fake::LIVING.into());
+    assert_eq!(ask(&w, Request::Poll(fake::KITCHEN.into())), Outcome::Player(None));
+}
