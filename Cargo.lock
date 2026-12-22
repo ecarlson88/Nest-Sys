@@ -394,6 +394,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "musicassistant"
+version = "0.1.0"
+dependencies = [
+ "nest-ui",
+ "png",
+ "qrcodegen",
+ "serde_json",
+ "tempfile",
+ "zune-jpeg",
+]
+
+[[package]]
 name = "nest-ui"
 version = "0.1.0"
 dependencies = [
