@@ -70,6 +70,8 @@ saved server is kept until a new one is saved.
 - A hold (0.7 s) on a page opens the list. Held on to 3 s, it exits.
 - If the server sends this panel to a page (`ui.navigate`), it goes there if
   that page is shown, and otherwise ignores it.
+- A hold also opens the list while there is no connection, so that Change
+  server is always in reach.
 - With no such page: "No Nest pages", and "Name a page's ID nest_…".
 
 ### Controls

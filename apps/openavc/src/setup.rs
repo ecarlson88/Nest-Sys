@@ -276,7 +276,7 @@ fn page(status: u16, title: &str, body: &str) -> Response {
         "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
          <title>{}</title><style>body{{font:1rem/1.5 system-ui,sans-serif;max-width:32rem;margin:2rem auto;padding:0 1rem}}\
-         code{{word-break:break-all}}.error{{color:#b00020}}input{{width:100%;font:inherit;padding:.4rem}}\
+         code{{word-break:break-all}}.error{{color:#b00020}}input{{width:100%;box-sizing:border-box;font:inherit;padding:.4rem}}\
          button{{font:inherit;padding:.5rem 1rem}}</style></head><body><h1>{}</h1>{body}</body></html>",
         esc(title),
         esc(title),

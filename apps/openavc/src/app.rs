@@ -184,6 +184,11 @@ impl App {
         self.held.as_ref().map(|h| h.id.as_str())
     }
 
+    /// Whether the click is down.
+    pub fn clicking(&self) -> bool {
+        self.down
+    }
+
     /// Whether the click is down on what it would act on.
     pub fn pressing(&self) -> bool {
         self.down && !self.spent && self.hold_ms.is_none()
@@ -393,8 +398,11 @@ impl App {
 
     /// The server does not let this panel in.
     fn not_in(&mut self, link: Link) {
-        self.cut();
-        self.link = link;
+        // The same answer comes again every few seconds.
+        if self.link != link {
+            self.cut();
+            self.link = link;
+        }
     }
 
     /// The connection is gone: nothing begun over it goes on.
@@ -403,8 +411,8 @@ impl App {
         self.open = None;
         self.drop_turned();
         self.unmuted_ms = None;
-        self.held = None;
-        self.spent = self.down;
+        // Its press goes on, and must not turn into a hold to leave.
+        self.spent |= self.held.take().is_some();
     }
 
     pub fn tick(&mut self, now_ms: u64) {

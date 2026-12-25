@@ -142,6 +142,11 @@ impl Drawer {
         Drawer { motion: Motion::new(), last: None }
     }
 
+    /// Whether something drawn last is still on its way.
+    pub fn moving(&self) -> bool {
+        self.motion.moving
+    }
+
     /// Draws the screen when it differs from the one drawn last: true then.
     /// `setup_url` is the phone's page, while it is up.
     pub fn frame(&mut self, app: &App, setup_url: Option<&str>, canvas: &mut Canvas, now_ms: u64) -> bool {

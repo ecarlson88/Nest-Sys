@@ -267,3 +267,24 @@ fn the_list_stops_at_its_ends() {
     assert_eq!(h.app.view(), View::List { at: 1 });
     assert_eq!(h.app.take_sounds(), [Sound::End]);
 }
+
+#[test]
+fn a_hold_leaves_whatever_the_server_says_meanwhile() {
+    let waiting = FromServer::Waiting { code: "562-103".into(), space: "Room".into() };
+    let mut h = Hand::new(Some("av:8080"), None, None);
+    h.take(waiting.clone());
+    h.down();
+    h.wait(300);
+    h.take(waiting.clone());
+    h.wait(1000);
+    h.take(waiting);
+    h.wait(1750);
+    assert!(h.app.quit());
+
+    let mut h = Hand::on(json!([tap("a")]), json!({}));
+    h.down();
+    h.wait(300);
+    h.take(FromServer::Lost);
+    h.wait(2750);
+    assert!(h.app.quit());
+}

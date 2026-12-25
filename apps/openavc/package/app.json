@@ -1,0 +1,8 @@
+{
+  "id": "openavc",
+  "name": "AV Panel",
+  "version": "0.1.0",
+  "exec": "bin/openavc",
+  "devices": ["diamond3"],
+  "summary": "A panel for OpenAVC: the pages made for the Nest, worked with the ring"
+}

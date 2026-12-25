@@ -7,6 +7,10 @@ description = "A round panel for an OpenAVC server on the Nest launcher: shows t
 [lib]
 path = "src/lib.rs"
 
+[[bin]]
+name = "openavc"
+path = "src/main.rs"
+
 [dependencies]
 nest-ui = { path = "../../crates/nest-ui" }
 qrcodegen = "1"
