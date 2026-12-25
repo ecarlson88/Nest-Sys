@@ -5,8 +5,11 @@
 //! server's state, by OpenAVC's own rules ([`rules`], [`level`]).
 
 pub mod app;
+pub mod checkin;
+pub mod http;
 pub mod level;
 pub mod net;
 pub mod page;
 pub mod reading;
 pub mod rules;
+pub mod saved;
