@@ -78,7 +78,7 @@ async def main(base, user, password, out):
             try:
                 while True:
                     frames.append({"from": "server", "frame": json.loads(await asyncio.wait_for(ws.recv(), seconds))})
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 pass
 
         await drain(1.5)
