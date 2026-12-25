@@ -5,8 +5,10 @@ server: it shows the pages made for it, and the ring and click work their
 controls. From [issue #6](https://github.com/ecarlson88/Nest-Sys/issues/6),
 whose notes this replaces.
 
-Protocol facts are read from OpenAVC's source at `7d96f48` (version 0.42.1),
-not yet seen from a running server. The plan's first task records one.
+Protocol facts are from OpenAVC's source at `7d96f48` (version 0.42.1) and a
+session recorded from a server running it (`tests/data/session.jsonl`, made by
+`tools/record.py`). A refused command and a device going away are from the
+source only: the recorded project has no devices.
 
 ## Why
 
@@ -51,7 +53,7 @@ which works with any project but turns a busy page into a long list.
    if none is given), checks that OpenAVC answers there, and saves it. The
    code's URL carries a one-time key, as in the Music Assistant app.
 2. The Nest checks in. If panels need approval it shows the space's name and
-   OpenAVC's six-digit code, until someone approves it in the Programmer.
+   OpenAVC's six-digit code, as sent (`562-103`), until someone approves it in the Programmer.
 3. Its pages appear.
 
 The page list ends with **Change server**, which goes back to step 1. The

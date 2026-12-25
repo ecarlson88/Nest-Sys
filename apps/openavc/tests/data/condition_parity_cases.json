@@ -1,0 +1,1437 @@
+{
+  "_comment": "The condition rule, answer for answer: tests/test_condition_parity.py runs it over openavc/core/condition_eval.py, conditionEval.test.ts over the IDE's mirror, tests/test_panel_condition_parity.py over the panel's (modules/compare.js) and every panel control that asks it, and openavc-plugins' tests/test_validate_matches_platform.py over the Stream Deck's (control_surfaces/streamdeck/conditions.py: its cases and blocks) and its tests/test_streamdeck_reads_as_the_panel.py over what a deck key draws (its keys and equality cases: a key's named states, its two-state look), reading this file from the platform checkout beside it. expected is what a reader that acts answers (a macro, a trigger); surface, where present, is what a reader that shows or hides answers instead (the panel, the page reviews); 'error' is an operator the rule refuses. keys: the key of an authored map a reading picks (exact, then apart from case, then as a boolean or number; null where none). blocks: a condition block (a control's or a driver action's visible_when, a reply rule's only_when) with the state it is judged against, each {key, operator, value} in it compared by the rule (operator eq when left out): every part present holds, the block's own key's comparison, each item of all and at least one item of any; a group counts when it is a list holding a condition, and anything else in it is passed over.",
+  "cases": [
+    {
+      "name": "text equals regardless of case",
+      "op": "eq",
+      "actual": "ON",
+      "target": "on",
+      "expected": true
+    },
+    {
+      "name": "the same text in another case is not different",
+      "op": "ne",
+      "actual": "ON",
+      "target": "on",
+      "expected": false
+    },
+    {
+      "name": "different text",
+      "op": "eq",
+      "actual": "on",
+      "target": "off",
+      "expected": false
+    },
+    {
+      "name": "different text is different",
+      "op": "ne",
+      "actual": "on",
+      "target": "off",
+      "expected": true
+    },
+    {
+      "name": "on is not true as text",
+      "op": "eq",
+      "actual": "on",
+      "target": "true",
+      "expected": false
+    },
+    {
+      "name": "unreported never equals",
+      "op": "eq",
+      "actual": null,
+      "target": "on",
+      "expected": false
+    },
+    {
+      "name": "unreported never differs, but on a panel it differs from everything",
+      "op": "ne",
+      "actual": null,
+      "target": "on",
+      "expected": false,
+      "surface": true
+    },
+    {
+      "name": "no target never equals",
+      "op": "eq",
+      "actual": "on",
+      "target": null,
+      "expected": false
+    },
+    {
+      "name": "no target never differs, not even on a panel",
+      "op": "ne",
+      "actual": "on",
+      "target": null,
+      "expected": false
+    },
+    {
+      "name": "nothing never equals nothing",
+      "op": "eq",
+      "actual": null,
+      "target": null,
+      "expected": false
+    },
+    {
+      "name": "nothing never differs from nothing",
+      "op": "ne",
+      "actual": null,
+      "target": null,
+      "expected": false
+    },
+    {
+      "name": "unreported never equals, not even on a panel",
+      "op": "eq",
+      "actual": null,
+      "target": "off",
+      "expected": false
+    },
+    {
+      "name": "boolean true equals on",
+      "op": "eq",
+      "actual": true,
+      "target": "on",
+      "expected": true
+    },
+    {
+      "name": "boolean true equals yes",
+      "op": "eq",
+      "actual": true,
+      "target": "Yes",
+      "expected": true
+    },
+    {
+      "name": "boolean true equals 1 as text",
+      "op": "eq",
+      "actual": "1",
+      "target": true,
+      "expected": true
+    },
+    {
+      "name": "boolean false equals off",
+      "op": "eq",
+      "actual": false,
+      "target": "OFF",
+      "expected": true
+    },
+    {
+      "name": "boolean true differs from off",
+      "op": "ne",
+      "actual": true,
+      "target": "off",
+      "expected": true
+    },
+    {
+      "name": "boolean true equals true",
+      "op": "eq",
+      "actual": true,
+      "target": true,
+      "expected": true
+    },
+    {
+      "name": "boolean false differs from true",
+      "op": "ne",
+      "actual": false,
+      "target": true,
+      "expected": true
+    },
+    {
+      "name": "boolean true equals number 1",
+      "op": "eq",
+      "actual": true,
+      "target": 1,
+      "expected": true
+    },
+    {
+      "name": "a number other than zero is true",
+      "op": "eq",
+      "actual": true,
+      "target": 2,
+      "expected": true
+    },
+    {
+      "name": "a number written as text is true by value",
+      "op": "eq",
+      "actual": "2",
+      "target": true,
+      "expected": true
+    },
+    {
+      "name": "zero is false",
+      "op": "eq",
+      "actual": 0,
+      "target": false,
+      "expected": true
+    },
+    {
+      "name": "enabled is true",
+      "op": "eq",
+      "actual": "enabled",
+      "target": true,
+      "expected": true
+    },
+    {
+      "name": "disabled is false",
+      "op": "eq",
+      "actual": "Disabled",
+      "target": false,
+      "expected": true
+    },
+    {
+      "name": "disabled is not true",
+      "op": "eq",
+      "actual": "disabled",
+      "target": true,
+      "expected": false
+    },
+    {
+      "name": "a word is read trimmed",
+      "op": "eq",
+      "actual": " on ",
+      "target": true,
+      "expected": true
+    },
+    {
+      "name": "a padded zero is false",
+      "op": "eq",
+      "actual": "00",
+      "target": false,
+      "expected": true
+    },
+    {
+      "name": "a word on neither list is not true",
+      "op": "eq",
+      "actual": "standby",
+      "target": true,
+      "expected": false
+    },
+    {
+      "name": "a word on neither list is not false",
+      "op": "eq",
+      "actual": "standby",
+      "target": false,
+      "expected": false
+    },
+    {
+      "name": "a fraction is true",
+      "op": "ne",
+      "actual": 0.5,
+      "target": false,
+      "expected": true
+    },
+    {
+      "name": "boolean beside other text",
+      "op": "eq",
+      "actual": true,
+      "target": "maybe",
+      "expected": false
+    },
+    {
+      "name": "number equals number",
+      "op": "eq",
+      "actual": 5,
+      "target": 5,
+      "expected": true
+    },
+    {
+      "name": "number differs",
+      "op": "ne",
+      "actual": 5,
+      "target": 6,
+      "expected": true
+    },
+    {
+      "name": "number written as text",
+      "op": "eq",
+      "actual": "5",
+      "target": 5,
+      "expected": true
+    },
+    {
+      "name": "decimal text equals whole number",
+      "op": "eq",
+      "actual": "5.0",
+      "target": 5,
+      "expected": true
+    },
+    {
+      "name": "a fraction equals its text with a trailing zero",
+      "op": "eq",
+      "actual": 1.5,
+      "target": "1.50",
+      "expected": true
+    },
+    {
+      "name": "text with spaces is a number",
+      "op": "eq",
+      "actual": " 5 ",
+      "target": 5,
+      "expected": true
+    },
+    {
+      "name": "underscores are text",
+      "op": "eq",
+      "actual": "1_000",
+      "target": 1000,
+      "expected": false
+    },
+    {
+      "name": "hex text is not a number",
+      "op": "eq",
+      "actual": "0x10",
+      "target": 16,
+      "expected": false
+    },
+    {
+      "name": "empty text is not zero",
+      "op": "eq",
+      "actual": "",
+      "target": 0,
+      "expected": false
+    },
+    {
+      "name": "empty text differs from zero",
+      "op": "ne",
+      "actual": "",
+      "target": 0,
+      "expected": true
+    },
+    {
+      "name": "exponent text",
+      "op": "eq",
+      "actual": "1e3",
+      "target": 1000,
+      "expected": true
+    },
+    {
+      "name": "word beside a number",
+      "op": "eq",
+      "actual": "abc",
+      "target": 5,
+      "expected": false
+    },
+    {
+      "name": "two numbers as text compare as text",
+      "op": "eq",
+      "actual": "5.0",
+      "target": "5",
+      "expected": false
+    },
+    {
+      "name": "greater as numbers",
+      "op": "gt",
+      "actual": 10,
+      "target": 9,
+      "expected": true
+    },
+    {
+      "name": "greater from text",
+      "op": "gt",
+      "actual": "10",
+      "target": 9,
+      "expected": true
+    },
+    {
+      "name": "both text, read as numbers",
+      "op": "gt",
+      "actual": "10",
+      "target": "9",
+      "expected": true
+    },
+    {
+      "name": "not greater",
+      "op": "gt",
+      "actual": 9,
+      "target": 10,
+      "expected": false
+    },
+    {
+      "name": "less",
+      "op": "lt",
+      "actual": 3,
+      "target": 4,
+      "expected": true
+    },
+    {
+      "name": "not less",
+      "op": "lt",
+      "actual": "5",
+      "target": 4,
+      "expected": false
+    },
+    {
+      "name": "greater or equal at equal",
+      "op": "gte",
+      "actual": 5,
+      "target": 5,
+      "expected": true
+    },
+    {
+      "name": "greater or equal below",
+      "op": "gte",
+      "actual": 4,
+      "target": 5,
+      "expected": false
+    },
+    {
+      "name": "less or equal at equal",
+      "op": "lte",
+      "actual": 5.0,
+      "target": "5",
+      "expected": true
+    },
+    {
+      "name": "less or equal above",
+      "op": "lte",
+      "actual": 6,
+      "target": 5,
+      "expected": false
+    },
+    {
+      "name": "text against a number never compares",
+      "op": "gt",
+      "actual": "abc",
+      "target": 5,
+      "expected": false
+    },
+    {
+      "name": "number against text never compares",
+      "op": "lt",
+      "actual": 5,
+      "target": "abc",
+      "expected": false
+    },
+    {
+      "name": "two words compare as text",
+      "op": "gt",
+      "actual": "b",
+      "target": "a",
+      "expected": true
+    },
+    {
+      "name": "two words, the other way",
+      "op": "lt",
+      "actual": "b",
+      "target": "a",
+      "expected": false
+    },
+    {
+      "name": "a number and a word as text",
+      "op": "gt",
+      "actual": "10",
+      "target": "abc",
+      "expected": false
+    },
+    {
+      "name": "unreported is never greater",
+      "op": "gt",
+      "actual": null,
+      "target": 1,
+      "expected": false
+    },
+    {
+      "name": "no target is never less",
+      "op": "lt",
+      "actual": 1,
+      "target": null,
+      "expected": false
+    },
+    {
+      "name": "boolean as a number",
+      "op": "lt",
+      "actual": true,
+      "target": 2,
+      "expected": true
+    },
+    {
+      "name": "boolean against a word",
+      "op": "gt",
+      "actual": true,
+      "target": "abc",
+      "expected": false
+    },
+    {
+      "name": "infinity is text",
+      "op": "gt",
+      "actual": "inf",
+      "target": 1e300,
+      "expected": false
+    },
+    {
+      "name": "not a number never compares",
+      "op": "gt",
+      "actual": "nan",
+      "target": 1,
+      "expected": false
+    },
+    {
+      "name": "infinity text is not a number to equal",
+      "op": "eq",
+      "actual": "inf",
+      "target": 1e300,
+      "expected": false
+    },
+    {
+      "name": "zero is falsy",
+      "op": "truthy",
+      "actual": 0,
+      "target": null,
+      "expected": false
+    },
+    {
+      "name": "zero as text is truthy",
+      "op": "truthy",
+      "actual": "0",
+      "target": null,
+      "expected": true
+    },
+    {
+      "name": "off as text is truthy",
+      "op": "truthy",
+      "actual": "off",
+      "target": null,
+      "expected": true
+    },
+    {
+      "name": "empty text is falsy",
+      "op": "truthy",
+      "actual": "",
+      "target": null,
+      "expected": false
+    },
+    {
+      "name": "false is falsy",
+      "op": "falsy",
+      "actual": false,
+      "target": null,
+      "expected": true
+    },
+    {
+      "name": "unreported is falsy",
+      "op": "falsy",
+      "actual": null,
+      "target": null,
+      "expected": true
+    },
+    {
+      "name": "a number is not falsy",
+      "op": "falsy",
+      "actual": 3,
+      "target": null,
+      "expected": false
+    },
+    {
+      "name": "true is truthy",
+      "op": "truthy",
+      "actual": true,
+      "target": null,
+      "expected": true
+    },
+    {
+      "name": "alias equals",
+      "op": "equals",
+      "actual": "ON",
+      "target": "on",
+      "expected": true
+    },
+    {
+      "name": "alias not_equals",
+      "op": "not_equals",
+      "actual": "ON",
+      "target": "on",
+      "expected": false
+    },
+    {
+      "name": "alias ==",
+      "op": "==",
+      "actual": "ON",
+      "target": "on",
+      "expected": true
+    },
+    {
+      "name": "alias !=",
+      "op": "!=",
+      "actual": "ON",
+      "target": "on",
+      "expected": false
+    },
+    {
+      "name": "alias >",
+      "op": ">",
+      "actual": "10",
+      "target": 9,
+      "expected": true
+    },
+    {
+      "name": "alias <",
+      "op": "<",
+      "actual": "10",
+      "target": 9,
+      "expected": false
+    },
+    {
+      "name": "alias >=",
+      "op": ">=",
+      "actual": "10",
+      "target": 9,
+      "expected": true
+    },
+    {
+      "name": "alias <=",
+      "op": "<=",
+      "actual": "10",
+      "target": 9,
+      "expected": false
+    },
+    {
+      "name": "alias equal",
+      "op": "equal",
+      "actual": "ON",
+      "target": "on",
+      "expected": true
+    },
+    {
+      "name": "alias not_equal",
+      "op": "not_equal",
+      "actual": "ON",
+      "target": "on",
+      "expected": false
+    },
+    {
+      "name": "alias greater_than",
+      "op": "greater_than",
+      "actual": "10",
+      "target": 9,
+      "expected": true
+    },
+    {
+      "name": "alias less_than",
+      "op": "less_than",
+      "actual": "10",
+      "target": 9,
+      "expected": false
+    },
+    {
+      "name": "alias greater_or_equal",
+      "op": "greater_or_equal",
+      "actual": "10",
+      "target": 9,
+      "expected": true
+    },
+    {
+      "name": "alias less_or_equal",
+      "op": "less_or_equal",
+      "actual": "10",
+      "target": 9,
+      "expected": false
+    },
+    {
+      "name": "unknown operator",
+      "op": "between",
+      "actual": 1,
+      "target": 2,
+      "expected": "error"
+    },
+    {
+      "name": "an operator that is not text, even one naming an ordering",
+      "op": ["gt"],
+      "actual": 2,
+      "target": 1,
+      "expected": "error"
+    }
+  ],
+  "keys": [
+    {
+      "name": "the exact key",
+      "keys": ["ON", "on"],
+      "reading": "on",
+      "expected": "on"
+    },
+    {
+      "name": "apart from case when none is exact",
+      "keys": ["ON", "off"],
+      "reading": "on",
+      "expected": "ON"
+    },
+    {
+      "name": "apart from case before a boolean",
+      "keys": ["on", "TRUE"],
+      "reading": true,
+      "expected": "TRUE"
+    },
+    {
+      "name": "a boolean reads its words",
+      "keys": ["on", "off"],
+      "reading": true,
+      "expected": "on"
+    },
+    {
+      "name": "false reads its words",
+      "keys": ["on", "off"],
+      "reading": false,
+      "expected": "off"
+    },
+    {
+      "name": "a boolean's own spelling first",
+      "keys": ["true", "1"],
+      "reading": true,
+      "expected": "true"
+    },
+    {
+      "name": "two that mean the same: the first in code point order",
+      "keys": ["on", "1"],
+      "reading": true,
+      "expected": "1"
+    },
+    {
+      "name": "two apart from case: the first in code point order",
+      "keys": ["On", "ON"],
+      "reading": "on",
+      "expected": "ON"
+    },
+    {
+      "name": "a number by value",
+      "keys": ["1.0", "2"],
+      "reading": 1,
+      "expected": "1.0"
+    },
+    {
+      "name": "a number's own spelling first",
+      "keys": ["1.0", "1"],
+      "reading": 1,
+      "expected": "1"
+    },
+    {
+      "name": "a whole number with a point is spelled without one",
+      "keys": ["1.0", "1"],
+      "reading": 1.0,
+      "expected": "1"
+    },
+    {
+      "name": "zero",
+      "keys": ["0", "1"],
+      "reading": 0,
+      "expected": "0"
+    },
+    {
+      "name": "zero as text",
+      "keys": ["0", "1"],
+      "reading": "0",
+      "expected": "0"
+    },
+    {
+      "name": "a blank reading picks the blank key",
+      "keys": ["", "on"],
+      "reading": "",
+      "expected": ""
+    },
+    {
+      "name": "text is never a number spelled another way",
+      "keys": ["1.0"],
+      "reading": "1",
+      "expected": null
+    },
+    {
+      "name": "no key for it",
+      "keys": ["on"],
+      "reading": "off",
+      "expected": null
+    },
+    {
+      "name": "nothing picks no key, not even null",
+      "keys": ["null", ""],
+      "reading": null,
+      "expected": null
+    },
+    {
+      "name": "a boolean reads enabled and disabled",
+      "keys": ["enabled", "disabled"],
+      "reading": false,
+      "expected": "disabled"
+    },
+    {
+      "name": "a small number is spelled without an exponent, as JavaScript spells it",
+      "keys": ["0.00001", "1e-05"],
+      "reading": 1e-5,
+      "expected": "0.00001"
+    },
+    {
+      "name": "a smaller one takes an exponent, written as JavaScript writes it",
+      "keys": ["1e-7", "1e-07"],
+      "reading": 1e-7,
+      "expected": "1e-7"
+    },
+    {
+      "name": "a large whole number takes an exponent, as JavaScript spells it",
+      "keys": ["1e+21", "1000000000000000000000"],
+      "reading": 1e21,
+      "expected": "1e+21"
+    }
+  ],
+  "blocks": [
+    {
+      "name": "one condition that holds",
+      "block": {
+        "key": "power",
+        "value": "on"
+      },
+      "state": {
+        "power": "on",
+        "input": "hdmi",
+        "level": 8
+      },
+      "expected": true
+    },
+    {
+      "name": "one condition that does not",
+      "block": {
+        "key": "power",
+        "value": "off"
+      },
+      "state": {
+        "power": "on",
+        "input": "hdmi",
+        "level": 8
+      },
+      "expected": false
+    },
+    {
+      "name": "every item of all holds",
+      "block": {
+        "all": [
+          {
+            "key": "power",
+            "value": "on"
+          },
+          {
+            "key": "input",
+            "value": "hdmi"
+          },
+          {
+            "key": "level",
+            "operator": "gt",
+            "value": 5
+          }
+        ]
+      },
+      "state": {
+        "power": "on",
+        "input": "hdmi",
+        "level": 8
+      },
+      "expected": true
+    },
+    {
+      "name": "one item of all does not",
+      "block": {
+        "all": [
+          {
+            "key": "power",
+            "value": "on"
+          },
+          {
+            "key": "input",
+            "value": "usb"
+          }
+        ]
+      },
+      "state": {
+        "power": "on",
+        "input": "hdmi",
+        "level": 8
+      },
+      "expected": false
+    },
+    {
+      "name": "one item of any holds",
+      "block": {
+        "any": [
+          {
+            "key": "power",
+            "value": "off"
+          },
+          {
+            "key": "input",
+            "value": "hdmi"
+          }
+        ]
+      },
+      "state": {
+        "power": "on",
+        "input": "hdmi",
+        "level": 8
+      },
+      "expected": true
+    },
+    {
+      "name": "no item of any holds",
+      "block": {
+        "any": [
+          {
+            "key": "power",
+            "value": "off"
+          },
+          {
+            "key": "input",
+            "value": "usb"
+          }
+        ]
+      },
+      "state": {
+        "power": "on",
+        "input": "hdmi",
+        "level": 8
+      },
+      "expected": false
+    },
+    {
+      "name": "both groups hold",
+      "block": {
+        "all": [
+          {
+            "key": "power",
+            "value": "on"
+          },
+          {
+            "key": "level",
+            "operator": "gt",
+            "value": 5
+          }
+        ],
+        "any": [
+          {
+            "key": "input",
+            "value": "usb"
+          },
+          {
+            "key": "input",
+            "value": "hdmi"
+          }
+        ]
+      },
+      "state": {
+        "power": "on",
+        "input": "hdmi",
+        "level": 8
+      },
+      "expected": true
+    },
+    {
+      "name": "all holds but no item of any does",
+      "block": {
+        "all": [
+          {
+            "key": "power",
+            "value": "on"
+          },
+          {
+            "key": "level",
+            "operator": "gt",
+            "value": 5
+          }
+        ],
+        "any": [
+          {
+            "key": "power",
+            "value": "off"
+          },
+          {
+            "key": "input",
+            "value": "usb"
+          }
+        ]
+      },
+      "state": {
+        "power": "on",
+        "input": "hdmi",
+        "level": 8
+      },
+      "expected": false
+    },
+    {
+      "name": "an item of any holds but all does not",
+      "block": {
+        "all": [
+          {
+            "key": "power",
+            "value": "on"
+          },
+          {
+            "key": "level",
+            "operator": "lt",
+            "value": 5
+          }
+        ],
+        "any": [
+          {
+            "key": "input",
+            "value": "usb"
+          },
+          {
+            "key": "input",
+            "value": "hdmi"
+          }
+        ]
+      },
+      "state": {
+        "power": "on",
+        "input": "hdmi",
+        "level": 8
+      },
+      "expected": false
+    },
+    {
+      "name": "neither group holds",
+      "block": {
+        "all": [
+          {
+            "key": "power",
+            "value": "off"
+          }
+        ],
+        "any": [
+          {
+            "key": "input",
+            "value": "usb"
+          }
+        ]
+      },
+      "state": {
+        "power": "on",
+        "input": "hdmi",
+        "level": 8
+      },
+      "expected": false
+    },
+    {
+      "name": "a key beside all, both holding",
+      "block": {
+        "key": "power",
+        "value": "on",
+        "all": [
+          {
+            "key": "input",
+            "value": "hdmi"
+          },
+          {
+            "key": "level",
+            "operator": "gt",
+            "value": 5
+          }
+        ]
+      },
+      "state": {
+        "power": "on",
+        "input": "hdmi",
+        "level": 8
+      },
+      "expected": true
+    },
+    {
+      "name": "a key beside all that does not hold",
+      "block": {
+        "key": "power",
+        "value": "off",
+        "all": [
+          {
+            "key": "input",
+            "value": "hdmi"
+          },
+          {
+            "key": "level",
+            "operator": "gt",
+            "value": 5
+          }
+        ]
+      },
+      "state": {
+        "power": "on",
+        "input": "hdmi",
+        "level": 8
+      },
+      "expected": false
+    },
+    {
+      "name": "a key beside all holding, all not",
+      "block": {
+        "key": "power",
+        "value": "on",
+        "all": [
+          {
+            "key": "input",
+            "value": "usb"
+          }
+        ]
+      },
+      "state": {
+        "power": "on",
+        "input": "hdmi",
+        "level": 8
+      },
+      "expected": false
+    },
+    {
+      "name": "a key beside any that does not hold",
+      "block": {
+        "key": "power",
+        "value": "off",
+        "any": [
+          {
+            "key": "input",
+            "value": "hdmi"
+          }
+        ]
+      },
+      "state": {
+        "power": "on",
+        "input": "hdmi",
+        "level": 8
+      },
+      "expected": false
+    },
+    {
+      "name": "a key beside any, both holding",
+      "block": {
+        "key": "power",
+        "value": "on",
+        "any": [
+          {
+            "key": "input",
+            "value": "usb"
+          },
+          {
+            "key": "input",
+            "value": "hdmi"
+          }
+        ]
+      },
+      "state": {
+        "power": "on",
+        "input": "hdmi",
+        "level": 8
+      },
+      "expected": true
+    },
+    {
+      "name": "a key beside both groups, every part holding",
+      "block": {
+        "key": "power",
+        "value": "on",
+        "all": [
+          {
+            "key": "level",
+            "operator": "gt",
+            "value": 5
+          }
+        ],
+        "any": [
+          {
+            "key": "input",
+            "value": "usb"
+          },
+          {
+            "key": "input",
+            "value": "hdmi"
+          }
+        ]
+      },
+      "state": {
+        "power": "on",
+        "input": "hdmi",
+        "level": 8
+      },
+      "expected": true
+    },
+    {
+      "name": "a key beside both groups, the key not holding",
+      "block": {
+        "key": "power",
+        "value": "off",
+        "all": [
+          {
+            "key": "level",
+            "operator": "gt",
+            "value": 5
+          }
+        ],
+        "any": [
+          {
+            "key": "input",
+            "value": "usb"
+          },
+          {
+            "key": "input",
+            "value": "hdmi"
+          }
+        ]
+      },
+      "state": {
+        "power": "on",
+        "input": "hdmi",
+        "level": 8
+      },
+      "expected": false
+    },
+    {
+      "name": "a key beside a group, with an operator of its own",
+      "block": {
+        "key": "level",
+        "operator": "gte",
+        "value": 8,
+        "any": [
+          {
+            "key": "input",
+            "value": "hdmi"
+          }
+        ]
+      },
+      "state": {
+        "power": "on",
+        "input": "hdmi",
+        "level": 8
+      },
+      "expected": true
+    },
+    {
+      "name": "a blank key beside a group is no part",
+      "block": {
+        "key": "",
+        "value": "on",
+        "all": [
+          {
+            "key": "input",
+            "value": "hdmi"
+          }
+        ]
+      },
+      "state": {
+        "power": "on",
+        "input": "hdmi",
+        "level": 8
+      },
+      "expected": true
+    },
+    {
+      "name": "an empty group asks nothing, so the key decides",
+      "block": {
+        "key": "power",
+        "value": "on",
+        "any": []
+      },
+      "state": {
+        "power": "on",
+        "input": "hdmi",
+        "level": 8
+      },
+      "expected": true
+    },
+    {
+      "name": "an empty group beside one that does not hold",
+      "block": {
+        "all": [],
+        "any": [
+          {
+            "key": "input",
+            "value": "usb"
+          }
+        ]
+      },
+      "state": {
+        "power": "on",
+        "input": "hdmi",
+        "level": 8
+      },
+      "expected": false
+    },
+    {
+      "name": "an empty all beside an any that holds",
+      "block": {
+        "all": [],
+        "any": [
+          {
+            "key": "input",
+            "value": "hdmi"
+          }
+        ]
+      },
+      "state": {
+        "power": "on",
+        "input": "hdmi",
+        "level": 8
+      },
+      "expected": true
+    },
+    {
+      "name": "a group that is not a list asks nothing",
+      "block": {
+        "all": "power",
+        "any": [
+          {
+            "key": "input",
+            "value": "hdmi"
+          }
+        ]
+      },
+      "state": {
+        "power": "on",
+        "input": "hdmi",
+        "level": 8
+      },
+      "expected": true
+    },
+    {
+      "name": "an item that is not a condition is passed over",
+      "block": {
+        "all": [
+          "power",
+          null,
+          {
+            "key": "power",
+            "value": "on"
+          }
+        ]
+      },
+      "state": {
+        "power": "on",
+        "input": "hdmi",
+        "level": 8
+      },
+      "expected": true
+    },
+    {
+      "name": "a group with no condition in it asks nothing, so the key decides",
+      "block": {
+        "key": "power",
+        "value": "off",
+        "all": ["power"]
+      },
+      "state": {
+        "power": "on",
+        "input": "hdmi",
+        "level": 8
+      },
+      "expected": false
+    },
+    {
+      "name": "an item in any that is not a condition is passed over",
+      "block": {
+        "any": [
+          null,
+          "power",
+          {
+            "key": "power",
+            "value": "on"
+          }
+        ]
+      },
+      "state": {
+        "power": "on",
+        "input": "hdmi",
+        "level": 8
+      },
+      "expected": true
+    },
+    {
+      "name": "an any with no condition in it asks nothing, so the key decides",
+      "block": {
+        "key": "power",
+        "value": "on",
+        "any": ["power"]
+      },
+      "state": {
+        "power": "on",
+        "input": "hdmi",
+        "level": 8
+      },
+      "expected": true
+    },
+    {
+      "name": "not equal before the device reports, in a group",
+      "block": {
+        "all": [
+          {
+            "key": "mute",
+            "operator": "ne",
+            "value": true
+          },
+          {
+            "key": "power",
+            "value": "on"
+          }
+        ]
+      },
+      "state": {
+        "power": "on",
+        "input": "hdmi",
+        "level": 8
+      },
+      "expected": false,
+      "surface": true
+    },
+    {
+      "name": "not equal before the device reports, beside a group",
+      "block": {
+        "key": "mute",
+        "operator": "ne",
+        "value": true,
+        "any": [
+          {
+            "key": "input",
+            "value": "hdmi"
+          }
+        ]
+      },
+      "state": {
+        "power": "on",
+        "input": "hdmi",
+        "level": 8
+      },
+      "expected": false,
+      "surface": true
+    },
+    {
+      "name": "equal before the device reports never holds",
+      "block": {
+        "any": [
+          {
+            "key": "mute",
+            "value": true
+          },
+          {
+            "key": "input",
+            "value": "usb"
+          }
+        ]
+      },
+      "state": {
+        "power": "on",
+        "input": "hdmi",
+        "level": 8
+      },
+      "expected": false
+    },
+    {
+      "name": "text compares apart from case in a group",
+      "block": {
+        "all": [
+          {
+            "key": "power",
+            "value": "ON"
+          }
+        ],
+        "any": [
+          {
+            "key": "input",
+            "value": "HDMI"
+          }
+        ]
+      },
+      "state": {
+        "power": "on",
+        "input": "hdmi",
+        "level": 8
+      },
+      "expected": true
+    }
+  ]
+}
