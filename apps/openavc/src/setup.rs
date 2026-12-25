@@ -89,6 +89,16 @@ impl SetupServer {
     }
 }
 
+impl SetupServer {
+    /// Stops it, and says what it saved. Nothing is saved after this, a
+    /// server still being checked included.
+    pub fn close(self) -> Option<Saved> {
+        let done = self.done.lock().ok()?;
+        self.stop.store(true, Ordering::SeqCst);
+        done.clone()
+    }
+}
+
 impl Drop for SetupServer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
@@ -208,11 +218,14 @@ impl Server {
                 }
             }
         };
+        // Held while it saves: `close` comes before or after, never between.
+        let Ok(mut done) = self.done.lock() else { return not_valid() };
+        if self.stop.load(Ordering::SeqCst) {
+            return page(409, "Not saved", "<p>Setup was closed on the Nest. Scan its code to start again.</p>");
+        }
         match save_server(&self.dir, &saved) {
             Ok(()) => {
-                if let Ok(mut done) = self.done.lock() {
-                    *done = Some(saved);
-                }
+                *done = Some(saved);
                 self.finished = true;
                 page(200, "Saved", &format!("<p>Saved. {next}</p>"))
             }
@@ -291,6 +304,7 @@ fn render(response: &Response) -> Vec<u8> {
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        409 => "Conflict",
         500 => "Internal Server Error",
         413 => "Payload Too Large",
         431 => "Request Header Fields Too Large",

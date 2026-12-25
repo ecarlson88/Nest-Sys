@@ -70,6 +70,9 @@ saved server is kept until a new one is saved.
 - A hold (0.7 s) on a page opens the list. Held on to 3 s, it exits.
 - If the server sends this panel to a page (`ui.navigate`), it goes there if
   that page is shown, and otherwise ignores it.
+- A hold on the list goes back to what was there.
+- A click acts only if it comes up on what it went down on: a control that
+  was swapped for another meanwhile is not pressed.
 - A hold also opens the list while there is no connection, so that Change
   server is always in reach.
 - With no such page: "No Nest pages", and "Name a page's ID nest_…".
@@ -151,7 +154,8 @@ logarithmic` bends the travel as OpenAVC's panel does.
 - Close code 4010 goes back to the check-in. Any other end tries again every
   2 s. The page stays up for the first 2 s, then "Reconnecting…". Nothing
   turned or clicked meanwhile is sent later. A held button that loses its
-  connection is up when it returns.
+  connection is up when it returns. The server is not told, and OpenAVC does not
+  end the press itself, so what it started goes on.
 - Limits: 4 MiB a message, 64 KiB a check-in answer, 50,000 state keys, and
   5 s to connect.
 

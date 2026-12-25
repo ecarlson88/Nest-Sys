@@ -218,7 +218,7 @@ fn screen(screen: &Screen, leaving: bool, canvas: &mut Canvas, motion: &mut Moti
             drum_ends(canvas, rows, pos, mix(BG, ACCENT, 0.22), ACCENT);
             canvas.text_centred(C, 52.0, "Pages", 22.0, Weight::Regular, 200.0, DIM);
             if !leaving {
-                hint(canvas, 418.0, "Hold to exit");
+                hint(canvas, 418.0, "Hold for back · 3 s to exit");
             }
         }
         Screen::Pages { page, stop } => {

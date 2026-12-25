@@ -279,3 +279,23 @@ fn a_read_only_list_with_no_selection_shows_its_rows() {
     assert_eq!((r.text.as_str(), r.chosen), ("Lobby, Stage", None));
     assert_eq!(one(list, json!({})).text, "--");
 }
+
+#[test]
+fn text_from_the_server_is_cut_to_what_a_screen_holds() {
+    let long = "é".repeat(20_000);
+    let short = |t: &str| t.chars().count() <= 100;
+    let ui = json!({"pages": [{"id": "nest_a", "name": long, "elements": [
+        {"id": "s", "type": "slider", "label": long, "unit": long, "bindings": {"show": {"value": {"key": "var.n"}}}},
+        {"id": "l", "type": "label", "bindings": {"show": {"value": {"key": "var.t"}}}},
+        {"id": "o", "type": "select", "options": [{"label": long, "value": "x"}]},
+        {"id": "z", "type": "list", "list_style": "static", "items":
+            (0..500).map(|i| json!({"label": format!("Conference Room {i:03}"), "value": i})).collect::<Vec<_>>()}]}]});
+    let p = pages(&ui).remove(0);
+    let s = state(json!({"var.n": 5, "var.t": long, "ui.s.label": long}));
+    assert!(short(&p.title));
+    for c in &p.controls {
+        let r = read(c, &s);
+        assert!(short(&r.label) && short(&r.text), "{}", c.id);
+        assert!(r.choices.iter().all(|(label, _)| short(label)), "{}", c.id);
+    }
+}

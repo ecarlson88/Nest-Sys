@@ -23,6 +23,7 @@ use edit::Turned;
 use nest_ui::input::{Event, ListGear};
 use nest_ui::look;
 use nest_ui::Sound;
+use serde_json::Value;
 
 /// How long the page stays up without its connection.
 const LOST_MS: u64 = 2_000;
@@ -98,12 +99,16 @@ pub struct App {
     focus_at: usize,
     list: Option<usize>,
     open: Option<Edit>,
+    /// The value of the choice an open list is on, to find it again.
+    choice: Option<Value>,
     turned: Option<Turned>,
     unmuted_ms: Option<u64>,
     held: Option<Held>,
     /// The press going on has done its work, or only woke the screen.
     spent: bool,
     down: bool,
+    /// What the click went down on.
+    pressed_on: String,
     /// When a hold towards leaving began.
     hold_ms: Option<u64>,
     gear: ListGear,
@@ -133,11 +138,13 @@ impl App {
             focus_at: 0,
             list: None,
             open: None,
+            choice: None,
             turned: None,
             unmuted_ms: None,
             held: None,
             spent: false,
             down: false,
+            pressed_on: String::new(),
             hold_ms: None,
             gear: ListGear::default(),
             message: None,
@@ -291,13 +298,24 @@ impl App {
             self.drop_turned();
             return;
         };
+        if self.known && self.page.as_ref() != Some(&self.pages[at].id) {
+            // Its page has gone from the project, and the first takes its place.
+            self.open = None;
+            self.drop_turned();
+            self.start_page();
+        }
+        self.settle_held(at);
         let page = &self.pages[at];
         let shown = page.shown(&self.state);
         let index = |id: &str| shown.iter().copied().find(|i| page.controls[*i].id == id);
         if let Some(id) = &self.focus {
-            let next = index(id)
-                .or_else(|| shown.iter().copied().find(|i| *i >= self.focus_at))
-                .or_else(|| shown.last().copied());
+            let own = index(id);
+            if own.is_none() {
+                // What was open goes with its control, not to the next one.
+                self.open = None;
+            }
+            let next =
+                own.or_else(|| shown.iter().copied().find(|i| *i >= self.focus_at)).or_else(|| shown.last().copied());
             self.focus_at = next.unwrap_or(0);
             self.focus = next.map(|i| page.controls[i].id.clone());
         }
@@ -305,6 +323,38 @@ impl App {
         self.keep_open(&shown);
         if turned_gone {
             self.drop_turned();
+        }
+    }
+
+    /// Lets go of a held button that has gone: out of the project, without a
+    /// word; only hidden, it is not pressed again but its release still goes.
+    fn settle_held(&mut self, page: usize) {
+        let Some(held) = &mut self.held else { return };
+        match self.pages[page].controls.iter().find(|c| c.id == held.id) {
+            Some(c) if c.shown(&self.state) => {}
+            Some(_) => held.repeat_ms = None,
+            None => {
+                self.held = None;
+                self.spent = true;
+            }
+        }
+    }
+
+    /// What a click would act on now, by name: a click that comes up on
+    /// something else does nothing.
+    fn under(&self) -> String {
+        match self.view() {
+            View::Page { page, stop } => {
+                let page = &self.pages[page];
+                let stop = match stop {
+                    Stop::Control(i) => page.controls[i].id.as_str(),
+                    Stop::Pages => "/pages",
+                    Stop::Volume => "/volume",
+                };
+                format!("page {} {stop} {} {:?}", page.id, self.open.is_some(), self.choice)
+            }
+            View::List { at } => format!("list {}", self.pages.get(at).map_or("/server", |p| p.id.as_str())),
+            view => format!("{:?}", std::mem::discriminant(&view)),
         }
     }
 
@@ -332,7 +382,8 @@ impl App {
         self.now_ms = now_ms;
         let problem = |title, detail| Link::Problem { title, detail };
         match m {
-            FromServer::Connected => self.link = Link::Up,
+            // Nothing can be worked until the state that follows is here.
+            FromServer::Connected => {}
             FromServer::Lost => {
                 if !matches!(self.link, Link::Lost { .. }) {
                     self.cut();
@@ -354,6 +405,7 @@ impl App {
             }
             FromServer::Snapshot(state) => {
                 self.state = state;
+                self.link = Link::Up;
                 self.settle();
             }
             FromServer::Pages(pages) => {
@@ -390,6 +442,7 @@ impl App {
                 if control.is_some() && control == self.turned.as_ref().map(|t| t.id.clone()) {
                     self.drop_turned();
                 }
+                self.unmuted_ms = None;
                 self.message = Some((message, now_ms + MESSAGE_MS));
                 self.sounds.push(Sound::End);
             }
@@ -454,6 +507,7 @@ impl App {
                 if !woke {
                     self.press_held();
                 }
+                self.pressed_on = self.under();
             }
             Event::Up => {
                 self.down = false;
@@ -463,7 +517,7 @@ impl App {
                     self.spent = true;
                 }
             }
-            Event::Click if !self.spent => self.click(),
+            Event::Click if !self.spent && self.pressed_on == self.under() => self.click(),
             Event::Hold if !self.spent && self.held.is_none() => {
                 self.hold_ms = Some(now_ms);
                 self.back();
@@ -586,14 +640,15 @@ impl App {
         self.sent.extend([press, ToServer::Release(id)]);
     }
 
-    /// A hold: closes what is open, else goes to the list of pages.
+    /// A hold: closes what is open, the list of pages included, else goes to
+    /// that list.
     fn back(&mut self) {
         if self.open.is_some() {
             self.flush();
             self.open = None;
         } else if self.setup && self.server.is_some() {
             self.setup = false;
-        } else if self.list.is_none() && self.server.is_some() {
+        } else if self.list.take().is_none() && self.server.is_some() {
             self.open_list();
         }
     }

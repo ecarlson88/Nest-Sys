@@ -57,6 +57,7 @@ away, the Nest shows "--" and does not turn it, as it has nowhere to start from.
   list of pages.
 - **Hold** (0.7 s) for the list of pages, from anywhere but a button that acts
   while held. Holding never presses an ordinary button.
+  Hold again to go back.
 - **Long hold** (3 s) exits. On a button that acts while held, turn to another
   control first.
 - An open level or list closes after 5 s without a turn.
@@ -84,6 +85,9 @@ OpenAVC's own test files, which are under its MIT license (`LICENSE` there).
 
 ## Limits
 
+- If the network drops while a button that acts while held is down, OpenAVC
+  never hears it let go. Do not rely on one alone to stop something that moves:
+  give the device a limit or a timeout of its own.
 - Plain HTTP on the local network only. A server set to HTTPS says so on the
   screen.
 - Anyone who can read `server.json` on the unit can connect as this panel.

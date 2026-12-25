@@ -71,6 +71,18 @@ pub fn words(v: &Value) -> String {
     }
 }
 
+/// The most characters of a text that a screen has room for. Fitting a text
+/// to the screen takes longer the longer it is, and the ring would wait.
+const TEXT_MAX: usize = 100;
+
+/// A text from the server, cut to what a screen holds.
+pub fn cut(mut text: String) -> String {
+    if let Some((end, _)) = text.char_indices().nth(TEXT_MAX) {
+        text.truncate(end);
+    }
+    text
+}
+
 fn truth(v: &Value) -> Option<bool> {
     match v {
         Value::Bool(b) => return Some(*b),

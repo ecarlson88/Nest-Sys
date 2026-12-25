@@ -18,6 +18,8 @@ use openavc::setup::{self, SetupServer};
 use openavc::worker::Worker;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
+use std::sync::mpsc::{channel, Sender};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 /// How long after a failed start the phone's page is tried again.
@@ -45,6 +47,43 @@ impl Place {
     }
 }
 
+/// Saves the page used last on a thread of its own: the ring does not wait
+/// for the flash. Dropping it waits for the last one.
+struct Saver {
+    pages: Option<Sender<String>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Saver {
+    fn spawn(dir: PathBuf) -> Saver {
+        let (pages, wanted) = channel::<String>();
+        let thread = std::thread::spawn(move || {
+            while let Ok(page) = wanted.recv() {
+                let page = wanted.try_iter().last().unwrap_or(page);
+                if let Err(e) = saved::save_page(&dir, &page) {
+                    eprintln!("openavc: could not save the page: {}", e.kind());
+                }
+            }
+        });
+        Saver { pages: Some(pages), thread: Some(thread) }
+    }
+
+    fn save(&self, page: String) {
+        if let Some(pages) = &self.pages {
+            let _ = pages.send(page);
+        }
+    }
+}
+
+impl Drop for Saver {
+    fn drop(&mut self) {
+        self.pages = None;
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
 /// The app with its network thread, the phone's page and its folder, run
 /// the same way in a browser and on a unit.
 struct Runner {
@@ -58,6 +97,7 @@ struct Runner {
     setup_retry_ms: u64,
     place: Place,
     dir: PathBuf,
+    saver: Saver,
     drawer: Drawer,
     canvas: Canvas,
 }
@@ -74,6 +114,7 @@ impl Runner {
             setup: None,
             setup_retry_ms: 0,
             place,
+            saver: Saver::spawn(dir.clone()),
             dir,
             drawer: Drawer::new(),
             canvas: Canvas::new(FACE),
@@ -82,12 +123,12 @@ impl Runner {
 
     /// Runs the phone's page or the network thread, whichever is wanted.
     fn connect(&mut self, now_ms: u64) {
-        if let Some(server) = self.setup.as_ref().and_then(SetupServer::done) {
+        let left = self.setup.as_ref().is_some_and(|s| s.done().is_some()) || !self.app.wants_setup();
+        if let Some(server) = self.setup.take_if(|_| left).and_then(SetupServer::close) {
             self.app.set_server(server.address.clone(), now_ms);
             self.server = Some(server);
         }
         if !self.app.wants_setup() {
-            self.setup = None;
             if self.worker.is_none() {
                 // The network thread may have saved a newer cookie.
                 let server = saved::load_server(&self.dir).or_else(|| self.server.clone());
@@ -142,9 +183,7 @@ impl Runner {
             }
         }
         if let Some(page) = self.app.take_page_to_save() {
-            if let Err(e) = saved::save_page(&self.dir, &page) {
-                eprintln!("openavc: could not save the page: {}", e.kind());
-            }
+            self.saver.save(page);
         }
         if !self.app.lit() {
             return false;

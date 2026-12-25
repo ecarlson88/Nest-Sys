@@ -232,3 +232,65 @@ fn nothing_is_sent_after_a_lost_connection() {
     h.wait(1000);
     assert_eq!(h.sent(), []);
 }
+
+/// Two faders and a button, the first fader open; `gone` hides it.
+fn open_beside_another() -> Hand {
+    let mut program = level("program", "fader", "var.p");
+    program["bindings"]["show"]["visible_when"] = json!({"key": "var.gone", "operator": "ne", "value": true});
+    let page = json!([program, level("mic", "fader", "var.m"), tap("a")]);
+    let mut h = Hand::on(page, json!({"var.p": 50, "var.m": 20}));
+    h.click();
+    assert!(h.app.open().is_some());
+    h
+}
+
+#[test]
+fn a_level_that_goes_does_not_hand_the_ring_to_its_neighbor() {
+    let mut h = open_beside_another();
+    h.change("var.gone", json!(true));
+    assert_eq!((h.app.open(), h.focus().as_str()), (None, "mic"));
+    h.turn(1);
+    h.wait(1000);
+    assert_eq!(h.sent(), []);
+
+    let mut h = open_beside_another();
+    h.edit(json!([ui_page("nest_a", json!([level("mic", "fader", "var.m"), tap("a")]))]));
+    assert_eq!(h.app.open(), None);
+
+    let mut h = open_beside_another();
+    h.edit(json!([ui_page("nest_z", json!([level("program", "fader", "var.p"), tap("a")]))]));
+    assert_eq!(h.app.open(), None, "another page, whatever its controls are called");
+}
+
+#[test]
+fn an_open_list_stays_on_its_choice_when_rows_move() {
+    let list = json!({"id": "l", "type": "list", "bindings": {"show": {"items": {"key_pattern": "var.s.*"}}}});
+    let mut h = Hand::on(json!([list]), json!({"var.s.a": "A", "var.s.b": "B", "var.s.c": "C"}));
+    h.click();
+    h.step(1);
+    h.take(FromServer::Deleted(vec!["var.s.a".into()]));
+    h.click();
+    assert_eq!(h.sent(), [ToServer::Select("l".into(), json!("b"))]);
+}
+
+#[test]
+fn nothing_turns_until_the_new_state_is_here() {
+    let mut h = knob(json!(80), false);
+    h.take(FromServer::Lost);
+    h.take(FromServer::Connected);
+    h.turn(1);
+    assert_eq!(h.sent(), []);
+    h.take(FromServer::Snapshot(state(json!({"var.v": 20, "var.m": false}))));
+    h.turn(1);
+    assert_eq!(h.sent(), [change("f", json!(21))]);
+}
+
+#[test]
+fn a_refused_unmute_leaves_it_muted() {
+    let mut h = knob(json!(50), true);
+    h.turn(1);
+    h.sent();
+    h.take(FromServer::Refused { control: Some("btn_mute".into()), message: "No".into() });
+    h.turn(5);
+    assert_eq!(h.sent(), [ToServer::ToggleOff("btn_mute".into()), release("btn_mute")]);
+}

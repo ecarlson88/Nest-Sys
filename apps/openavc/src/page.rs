@@ -4,7 +4,7 @@
 
 use crate::level::Scale;
 use crate::reading::read;
-use crate::rules::{as_number, block_holds, State};
+use crate::rules::{as_number, block_holds, cut, State};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
@@ -174,7 +174,7 @@ fn page(id: &str, page: &Value, pages: &HashSet<&str>) -> Page {
     controls.sort_by(|((r1, x1), _), ((r2, x2), _)| r1.cmp(r2).then(x1.total_cmp(x2)));
     controls.truncate(CONTROLS_MAX);
     let title = page["name"].as_str().map(str::trim).filter(|n| !n.is_empty()).unwrap_or(id);
-    Page { id: id.to_string(), title: title.to_string(), controls: controls.into_iter().map(|(_, c)| c).collect() }
+    Page { id: id.to_string(), title: cut(title.to_string()), controls: controls.into_iter().map(|(_, c)| c).collect() }
 }
 
 /// The pages for the Nest in a `ui.definition`'s `ui`, in the project's order.

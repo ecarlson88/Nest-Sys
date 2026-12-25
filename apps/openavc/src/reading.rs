@@ -3,7 +3,7 @@
 //! unlit, as in OpenAVC's own panel.
 
 use crate::page::{press, Control, Kind};
-use crate::rules::{as_number, away, pick_key, same, words, State};
+use crate::rules::{as_number, away, cut, pick_key, same, words, State};
 use serde_json::Value;
 
 const UNKNOWN: &str = "--";
@@ -134,7 +134,7 @@ fn choices(c: &Control, state: &State) -> Vec<(String, Value)> {
             if !found.is_empty() {
                 let row = |(_, value, label): (&String, &str, String)| {
                     let value = if value.is_empty() { label.clone() } else { value.to_string() };
-                    (label, Value::String(value))
+                    (cut(label), Value::String(value))
                 };
                 return found.into_iter().map(row).collect();
             }
@@ -149,7 +149,7 @@ fn choices(c: &Control, state: &State) -> Vec<(String, Value)> {
             let label = some_text(&o["label"]).map_or_else(|| words(value), str::to_string);
             // A web page's dropdown sends its options' values as text.
             let value = if c.kind == Kind::Select { Value::String(words(value)) } else { value.clone() };
-            (label, value)
+            (cut(label), value)
         })
         .collect()
 }
@@ -223,5 +223,6 @@ pub fn read(c: &Control, state: &State) -> Reading {
     if let Some(v) = state.get(&format!("ui.{}.label", c.id)).filter(|v| !v.is_null()) {
         *(if c.kind == Kind::Label { &mut r.text } else { &mut r.label }) = words(v);
     }
+    (r.label, r.text) = (cut(r.label), cut(r.text));
     r
 }

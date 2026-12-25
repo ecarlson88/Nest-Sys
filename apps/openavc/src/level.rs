@@ -70,7 +70,7 @@ impl Scale {
             output,
             limited: output.is_some_and(|(a, b)| held || a == b),
             decimals,
-            unit: element["unit"].as_str().unwrap_or("").to_string(),
+            unit: element["unit"].as_str().unwrap_or("").chars().take(12).collect(),
             rate_ms: rate.clamp(0.0, 60_000.0) as u64,
             on_release: element["send_on_release"] == true,
         }

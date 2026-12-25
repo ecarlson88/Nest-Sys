@@ -129,3 +129,31 @@ fn rubbish_requests_do_not_stop_it() {
     let _ = send(setup.port(), b"POST / HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n");
     assert!(get(&setup).starts_with("HTTP/1.1 200"));
 }
+
+#[test]
+fn closing_setup_while_an_address_is_checked_saves_nothing() {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let slow = l.local_addr().unwrap().to_string();
+    let (asked, was_asked) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut s, _) = l.accept().unwrap();
+        let _ = s.read(&mut [0u8; 1024]);
+        asked.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let body = r#"{"access": "open"}"#;
+        let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes());
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let old = Server { address: "av:8080".into(), cookie: Some("openavc_panel_a=b".into()) };
+    save_server(dir.path(), &old).unwrap();
+    let setup = start(dir.path(), None);
+    let (port, key) = (setup.port(), key(&setup));
+    let phone = std::thread::spawn(move || {
+        let body = format!("k={key}&server={slow}");
+        send(port, format!("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes())
+    });
+    was_asked.recv().unwrap();
+    assert_eq!(setup.close(), None);
+    assert!(phone.join().unwrap().contains("Setup was closed on the Nest"));
+    assert_eq!(load_server(dir.path()), Some(old));
+}

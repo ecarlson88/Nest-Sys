@@ -61,7 +61,9 @@ impl App {
             return self.sounds.push(Sound::End);
         }
         self.gear.clear();
-        self.open = Some(Edit::Choice { control, at: r.chosen.unwrap_or(0) });
+        let at = r.chosen.unwrap_or(0);
+        self.choice = r.choices.get(at).map(|(_, value)| value.clone());
+        self.open = Some(Edit::Choice { control, at });
     }
 
     /// Keeps what is open on its control when the page has changed under it.
@@ -70,12 +72,16 @@ impl App {
             Some((_, Stop::Control(i))) if shown.contains(&i) => Some(i),
             _ => None,
         };
-        let left = focus.and_then(|i| self.reading(i)).map_or(0, |r| r.choices.len());
+        let choices = focus.and_then(|i| self.reading(i)).map(|r| r.choices).unwrap_or_default();
         let level = focus.and_then(|i| self.control(i)).is_some_and(|c| matches!(c.kind, Kind::Level(_)));
         self.open = match (self.open.take(), focus) {
             (Some(Edit::Level { .. }), Some(control)) if level => Some(Edit::Level { control }),
-            (Some(Edit::Choice { at, .. }), Some(control)) if left > 0 => {
-                Some(Edit::Choice { control, at: at.min(left - 1) })
+            (Some(Edit::Choice { at, .. }), Some(control)) if !choices.is_empty() => {
+                // Rows come and go above it: it stays on its own.
+                let own = choices.iter().position(|(_, value)| Some(value) == self.choice.as_ref());
+                let at = own.unwrap_or(at.min(choices.len() - 1));
+                self.choice = Some(choices[at].1.clone());
+                Some(Edit::Choice { control, at })
             }
             _ => None,
         };
@@ -85,9 +91,10 @@ impl App {
         match self.open.clone() {
             Some(Edit::Level { control }) => self.turn_level(control, detents),
             Some(Edit::Choice { control, at }) => {
-                let n = self.reading(control).map_or(1, |r| r.choices.len().max(1));
+                let choices = self.reading(control).map(|r| r.choices).unwrap_or_default();
                 let steps = self.gear.feed(detents);
-                let at = self.along(at, steps, n);
+                let at = self.along(at, steps, choices.len().max(1));
+                self.choice = choices.get(at).map(|(_, value)| value.clone());
                 self.open = Some(Edit::Choice { control, at });
             }
             None => {}

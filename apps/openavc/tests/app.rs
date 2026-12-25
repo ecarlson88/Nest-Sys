@@ -288,3 +288,81 @@ fn a_hold_leaves_whatever_the_server_says_meanwhile() {
     h.wait(2750);
     assert!(h.app.quit());
 }
+
+#[test]
+fn a_click_only_fires_what_it_was_pressed_on() {
+    // The button pressed is swapped for another while the click is down.
+    let shows = |id: &str, on: bool| {
+        let mut b = tap(id);
+        b["bindings"]["show"] = json!({"visible_when": {"key": "var.on", "value": on}});
+        b
+    };
+    let mut h = Hand::on(json!([shows("start", false), shows("shutdown", true)]), json!({"var.on": false}));
+    h.down();
+    h.change("var.on", json!(true));
+    h.up();
+    assert_eq!(h.sent(), []);
+    assert_eq!(h.focus(), "shutdown");
+
+    // The server moves the panel to another page.
+    let two = json!([ui_page("nest_a", json!([tap("a")])), ui_page("nest_b", json!([tap("b")]))]);
+    let mut h = Hand::with(two.clone(), json!({}));
+    h.down();
+    h.take(FromServer::Go("nest_b".into()));
+    h.up();
+    assert_eq!((h.title().as_str(), h.sent()), ("NEST_B", vec![]));
+
+    // The page comes up under the click.
+    let mut h = Hand::new(Some("av:8080"), None, None);
+    h.down();
+    h.connect(two, json!({}));
+    h.up();
+    assert_eq!(h.sent(), []);
+
+    // An edit that keeps the control keeps the click.
+    let mut h = Hand::on(json!([tap("a"), tap("b")]), json!({}));
+    h.step(1);
+    h.down();
+    h.edit(json!([ui_page("nest_a", json!([tap("b"), tap("a")]))]));
+    h.up();
+    assert_eq!(h.sent(), [press("b"), release("b")]);
+}
+
+#[test]
+fn a_hold_on_the_list_goes_back_to_what_was_there() {
+    let waiting = FromServer::Waiting { code: "562-103".into(), space: "Room".into() };
+    let mut h = Hand::new(Some("av:8080"), None, None);
+    h.take(waiting);
+    h.hold(800);
+    assert_eq!(h.app.view(), View::List { at: 0 });
+    h.hold(800);
+    assert!(matches!(h.app.view(), View::Waiting { .. }));
+    let mut h = Hand::on(json!([tap("a"), tap("b")]), json!({}));
+    h.step(1);
+    h.hold(800);
+    h.hold(800);
+    assert_eq!((h.focus().as_str(), h.sent()), ("b", vec![]));
+}
+
+#[test]
+fn a_repeating_button_that_goes_stops() {
+    let mut z = json!({"id": "z", "type": "button", "bindings": {"do": {"press": [
+        {"mode": "hold_repeat", "hold_repeat_ms": 200}]}}});
+    let mut h = Hand::on(json!([z, tap("a")]), json!({}));
+    h.down();
+    h.sent();
+    h.edit(json!([ui_page("nest_a", json!([tap("a")]))]));
+    h.wait(1000);
+    h.up();
+    assert_eq!(h.app.held(), None);
+    assert_eq!(h.sent(), []);
+    // Only hidden, it is let go but not pressed again.
+    z["bindings"]["show"] = json!({"visible_when": {"key": "var.gone", "operator": "ne", "value": true}});
+    let mut h = Hand::on(json!([z, tap("a")]), json!({}));
+    h.down();
+    h.sent();
+    h.change("var.gone", json!(true));
+    h.wait(1000);
+    h.up();
+    assert_eq!(h.sent(), [release("z")]);
+}
