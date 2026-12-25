@@ -195,6 +195,10 @@ pub fn read(c: &Control, state: &State) -> Reading {
             r.chosen = picked.and_then(|p| keys.iter().position(|k| k == p));
             r.text = match r.chosen {
                 Some(i) => r.choices[i].0.clone(),
+                // Only there to be read: all of it.
+                None if c.kind == (Kind::List { read_only: true }) && shown["key"].is_null() && !keys.is_empty() => {
+                    r.choices.iter().map(|(label, _)| label.as_str()).collect::<Vec<_>>().join(", ")
+                }
                 None => value.map_or(UNKNOWN.to_string(), words),
             };
         }

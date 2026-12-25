@@ -270,3 +270,12 @@ fn reads_the_recording() {
     assert!(!room.shown(&s).iter().any(|i| room.controls[*i].id == "btn_off"));
     assert_eq!(found[1].volume(&s), Some((0, Some(1))));
 }
+
+#[test]
+fn a_read_only_list_with_no_selection_shows_its_rows() {
+    let list = json!({"id": "l", "type": "list", "list_style": "static",
+        "bindings": {"show": {"items": {"key_pattern": "var.zone_*"}}}});
+    let r = one(list.clone(), json!({"var.zone_b": "Stage", "var.zone_a": "Lobby"}));
+    assert_eq!((r.text.as_str(), r.chosen), ("Lobby, Stage", None));
+    assert_eq!(one(list, json!({})).text, "--");
+}

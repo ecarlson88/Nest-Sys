@@ -6,6 +6,7 @@
 
 pub mod app;
 pub mod checkin;
+pub mod draw;
 pub mod fake;
 pub mod http;
 pub mod level;

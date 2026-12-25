@@ -123,6 +123,11 @@ impl Scale {
         self.with_unit(&text)
     }
 
+    /// The two ends of the range, as shown.
+    pub fn ends(&self) -> (String, String) {
+        (self.text(self.min), self.text(self.max))
+    }
+
     pub fn with_unit(&self, text: &str) -> String {
         if self.unit.is_empty() {
             text.to_string()

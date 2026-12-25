@@ -184,6 +184,11 @@ impl App {
         self.held.as_ref().map(|h| h.id.as_str())
     }
 
+    /// Whether the click is down on what it would act on.
+    pub fn pressing(&self) -> bool {
+        self.down && !self.spent && self.hold_ms.is_none()
+    }
+
     pub fn message(&self) -> Option<&str> {
         self.message.as_ref().map(|(m, _)| m.as_str())
     }
