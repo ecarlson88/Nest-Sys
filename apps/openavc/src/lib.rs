@@ -4,4 +4,5 @@
 //! Nest, and [`reading`] works out what each control shows from the
 //! server's state, by OpenAVC's own rules ([`rules`], [`level`]).
 
+pub mod level;
 pub mod rules;
