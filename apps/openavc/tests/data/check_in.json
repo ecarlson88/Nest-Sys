@@ -1,0 +1,54 @@
+[
+  {
+    "step": "new",
+    "status": 200,
+    "set_cookie_name": "openavc_panel_000000000000",
+    "body": {
+      "access": "approved",
+      "status": "pending",
+      "code": "562-103",
+      "space": "Nest test room"
+    }
+  },
+  {
+    "step": "pending",
+    "status": 200,
+    "set_cookie_name": null,
+    "body": {
+      "access": "approved",
+      "status": "pending",
+      "code": "562-103",
+      "space": "Nest test room"
+    }
+  },
+  {
+    "step": "approved",
+    "status": 200,
+    "set_cookie_name": "openavc_panel_000000000000",
+    "body": {
+      "access": "approved",
+      "status": "approved",
+      "name": "Browser at 192.0.2.2"
+    }
+  },
+  {
+    "step": "new again",
+    "status": 200,
+    "set_cookie_name": "openavc_panel_000000000000",
+    "body": {
+      "access": "approved",
+      "status": "pending",
+      "code": "103-870",
+      "space": "Nest test room"
+    }
+  },
+  {
+    "step": "denied",
+    "status": 200,
+    "set_cookie_name": null,
+    "body": {
+      "access": "approved",
+      "status": "denied"
+    }
+  }
+]

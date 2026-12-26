@@ -1,0 +1,742 @@
+{
+  "openavc_version": "0.8.0",
+  "project": {
+    "id": "nest_test",
+    "name": "Nest test room",
+    "description": "One of each control the Nest shows."
+  },
+  "devices": [],
+  "variables": [
+    {
+      "id": "power",
+      "type": "string",
+      "default": "off",
+      "label": "power"
+    },
+    {
+      "id": "lights",
+      "type": "boolean",
+      "default": false,
+      "label": "lights"
+    },
+    {
+      "id": "moving",
+      "type": "string",
+      "default": "stop",
+      "label": "moving"
+    },
+    {
+      "id": "level",
+      "type": "number",
+      "default": 51,
+      "label": "level"
+    },
+    {
+      "id": "mic",
+      "type": "number",
+      "default": -20,
+      "label": "mic"
+    },
+    {
+      "id": "source",
+      "type": "string",
+      "default": "hdmi1",
+      "label": "source"
+    },
+    {
+      "id": "preset",
+      "type": "string",
+      "default": "1",
+      "label": "preset"
+    },
+    {
+      "id": "temp",
+      "type": "number",
+      "default": 21.54,
+      "label": "temp"
+    },
+    {
+      "id": "meter",
+      "type": "number",
+      "default": -18,
+      "label": "meter"
+    },
+    {
+      "id": "volume",
+      "type": "number",
+      "default": 40,
+      "label": "volume"
+    },
+    {
+      "id": "mute",
+      "type": "boolean",
+      "default": false,
+      "label": "mute"
+    },
+    {
+      "id": "zone_lobby",
+      "type": "string",
+      "default": "Lobby",
+      "label": "zone_lobby"
+    },
+    {
+      "id": "zone_stage",
+      "type": "string",
+      "default": "Stage",
+      "label": "zone_stage"
+    }
+  ],
+  "macros": [
+    {
+      "id": "system_on",
+      "name": "System On",
+      "steps": [
+        {
+          "action": "state.set",
+          "key": "var.power",
+          "value": "on"
+        }
+      ]
+    },
+    {
+      "id": "system_off",
+      "name": "System Off",
+      "steps": [
+        {
+          "action": "state.set",
+          "key": "var.power",
+          "value": "off"
+        }
+      ]
+    }
+  ],
+  "ui": {
+    "settings": {},
+    "pages": [
+      {
+        "id": "main",
+        "name": "Main",
+        "elements": [
+          {
+            "id": "btn_main",
+            "type": "button",
+            "label": "On",
+            "bindings": {
+              "do": {
+                "press": [
+                  {
+                    "action": "macro",
+                    "macro": "system_on"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "layouts": [
+          {
+            "id": "landscape",
+            "orientation": "landscape",
+            "primary": true,
+            "placements": {
+              "btn_main": {
+                "x": 0,
+                "y": 0.0,
+                "w": 98,
+                "h": 90.0
+              }
+            },
+            "hidden": []
+          }
+        ]
+      },
+      {
+        "id": "nest_room",
+        "name": "Room",
+        "elements": [
+          {
+            "id": "lbl_fixed",
+            "type": "label",
+            "text": "Room controls"
+          },
+          {
+            "id": "btn_on",
+            "type": "button",
+            "label": "System On",
+            "bindings": {
+              "show": {
+                "look": {
+                  "key": "var.power",
+                  "condition": {
+                    "equals": "on"
+                  },
+                  "style_active": {
+                    "bg_color": "#4CAF50"
+                  },
+                  "style_inactive": {
+                    "bg_color": "#424242"
+                  }
+                }
+              },
+              "do": {
+                "press": [
+                  {
+                    "action": "macro",
+                    "macro": "system_on"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "btn_lights",
+            "type": "button",
+            "label": "Lights",
+            "bindings": {
+              "do": {
+                "press": [
+                  {
+                    "action": "state.set",
+                    "key": "var.lights",
+                    "value": true,
+                    "mode": "toggle",
+                    "toggle_key": "var.lights",
+                    "toggle_value": true,
+                    "on_label": "Lights on",
+                    "off_label": "Lights off",
+                    "off_action": {
+                      "action": "state.set",
+                      "key": "var.lights",
+                      "value": false
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "btn_zoom",
+            "type": "button",
+            "label": "Zoom in",
+            "bindings": {
+              "do": {
+                "press": [
+                  {
+                    "action": "state.set",
+                    "key": "var.moving",
+                    "value": "zoom",
+                    "mode": "hold_repeat",
+                    "hold_repeat_ms": 200
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "btn_screen",
+            "type": "button",
+            "label": "Screen up",
+            "bindings": {
+              "do": {
+                "press": [
+                  {
+                    "action": "state.set",
+                    "key": "var.moving",
+                    "value": "up"
+                  }
+                ],
+                "release": [
+                  {
+                    "action": "state.set",
+                    "key": "var.moving",
+                    "value": "stop"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "sld_level",
+            "type": "slider",
+            "label": "Level",
+            "min": 0,
+            "max": 100,
+            "step": 1,
+            "unit": "%",
+            "output_min": 0,
+            "output_max": 255,
+            "bindings": {
+              "show": {
+                "value": {
+                  "source": "state",
+                  "key": "var.level"
+                }
+              },
+              "do": {
+                "change": [
+                  {
+                    "action": "state.set",
+                    "key": "var.level",
+                    "value": "$value"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "fad_mic",
+            "type": "fader",
+            "label": "Mic",
+            "min": -60,
+            "max": 0,
+            "step": 0.5,
+            "unit": "dB",
+            "response": "logarithmic",
+            "bindings": {
+              "show": {
+                "value": {
+                  "source": "state",
+                  "key": "var.mic"
+                }
+              },
+              "do": {
+                "change": [
+                  {
+                    "action": "state.set",
+                    "key": "var.mic",
+                    "value": "$value"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "sel_source",
+            "type": "select",
+            "label": "Source",
+            "options": [
+              {
+                "label": "HDMI 1",
+                "value": "hdmi1"
+              },
+              {
+                "label": "HDMI 2",
+                "value": "hdmi2"
+              },
+              {
+                "label": "Laptop",
+                "value": "usbc"
+              }
+            ],
+            "bindings": {
+              "show": {
+                "value": {
+                  "source": "state",
+                  "key": "var.source",
+                  "write_back": true
+                }
+              }
+            }
+          },
+          {
+            "id": "lst_preset",
+            "type": "list",
+            "label": "Preset",
+            "items": [
+              {
+                "label": "Lecture",
+                "value": "1"
+              },
+              {
+                "label": "Movie",
+                "value": "2"
+              }
+            ],
+            "bindings": {
+              "show": {
+                "value": {
+                  "source": "state",
+                  "key": "var.preset"
+                }
+              },
+              "do": {
+                "select": [
+                  {
+                    "action": "state.set",
+                    "key": "var.preset",
+                    "value": "$value"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "lst_zones",
+            "type": "list",
+            "label": "Zones",
+            "list_style": "static",
+            "bindings": {
+              "show": {
+                "items": {
+                  "key_pattern": "var.zone_*"
+                }
+              }
+            }
+          },
+          {
+            "id": "nav_volume",
+            "type": "page_nav",
+            "label": "Volume",
+            "target_page": "nest_volume"
+          },
+          {
+            "id": "nav_main",
+            "type": "page_nav",
+            "label": "Main",
+            "target_page": "main"
+          },
+          {
+            "id": "lbl_status",
+            "type": "label",
+            "text": "",
+            "display_decimals": 1,
+            "bindings": {
+              "show": {
+                "value": {
+                  "source": "state",
+                  "key": "var.temp",
+                  "format": "{value} °C"
+                }
+              }
+            }
+          },
+          {
+            "id": "led_power",
+            "type": "status_led",
+            "label": "Power",
+            "bindings": {
+              "show": {
+                "look": {
+                  "key": "var.power",
+                  "map": {
+                    "on": "#4CAF50",
+                    "off": "#F44336"
+                  },
+                  "default": "#9E9E9E"
+                }
+              }
+            }
+          },
+          {
+            "id": "gau_temp",
+            "type": "gauge",
+            "label": "Temperature",
+            "min": 0,
+            "max": 40,
+            "unit": "°C",
+            "bindings": {
+              "show": {
+                "value": {
+                  "source": "state",
+                  "key": "var.temp"
+                }
+              }
+            }
+          },
+          {
+            "id": "mtr_out",
+            "type": "level_meter",
+            "label": "Output",
+            "min": -60,
+            "max": 0,
+            "bindings": {
+              "show": {
+                "value": {
+                  "source": "state",
+                  "key": "var.meter"
+                }
+              }
+            }
+          },
+          {
+            "id": "btn_off",
+            "type": "button",
+            "label": "System Off",
+            "bindings": {
+              "show": {
+                "visible_when": {
+                  "key": "var.power",
+                  "operator": "eq",
+                  "value": "on"
+                }
+              },
+              "do": {
+                "press": [
+                  {
+                    "action": "macro",
+                    "macro": "system_off"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "grp_shades",
+            "type": "group",
+            "label": "Shades"
+          },
+          {
+            "id": "btn_shade_up",
+            "type": "button",
+            "label": "Shades up",
+            "parent": "grp_shades",
+            "bindings": {
+              "do": {
+                "press": [
+                  {
+                    "action": "state.set",
+                    "key": "var.moving",
+                    "value": "shade up"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "btn_shade_down",
+            "type": "button",
+            "label": "Shades down",
+            "parent": "grp_shades",
+            "bindings": {
+              "do": {
+                "press": [
+                  {
+                    "action": "state.set",
+                    "key": "var.moving",
+                    "value": "shade down"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "layouts": [
+          {
+            "id": "landscape",
+            "orientation": "landscape",
+            "primary": true,
+            "placements": {
+              "lbl_fixed": {
+                "x": 0,
+                "y": 0.0,
+                "w": 98,
+                "h": 5.0
+              },
+              "btn_on": {
+                "x": 0,
+                "y": 5.556,
+                "w": 98,
+                "h": 5.0
+              },
+              "btn_lights": {
+                "x": 0,
+                "y": 11.111,
+                "w": 98,
+                "h": 5.0
+              },
+              "btn_zoom": {
+                "x": 0,
+                "y": 16.667,
+                "w": 98,
+                "h": 5.0
+              },
+              "btn_screen": {
+                "x": 0,
+                "y": 22.222,
+                "w": 98,
+                "h": 5.0
+              },
+              "sld_level": {
+                "x": 0,
+                "y": 27.778,
+                "w": 98,
+                "h": 5.0
+              },
+              "fad_mic": {
+                "x": 0,
+                "y": 33.333,
+                "w": 98,
+                "h": 5.0
+              },
+              "sel_source": {
+                "x": 0,
+                "y": 38.889,
+                "w": 98,
+                "h": 5.0
+              },
+              "lst_preset": {
+                "x": 0,
+                "y": 44.444,
+                "w": 98,
+                "h": 5.0
+              },
+              "lst_zones": {
+                "x": 0,
+                "y": 50.0,
+                "w": 98,
+                "h": 5.0
+              },
+              "nav_volume": {
+                "x": 0,
+                "y": 55.556,
+                "w": 98,
+                "h": 5.0
+              },
+              "nav_main": {
+                "x": 0,
+                "y": 61.111,
+                "w": 98,
+                "h": 5.0
+              },
+              "lbl_status": {
+                "x": 0,
+                "y": 66.667,
+                "w": 98,
+                "h": 5.0
+              },
+              "led_power": {
+                "x": 0,
+                "y": 72.222,
+                "w": 98,
+                "h": 5.0
+              },
+              "gau_temp": {
+                "x": 0,
+                "y": 77.778,
+                "w": 98,
+                "h": 5.0
+              },
+              "mtr_out": {
+                "x": 0,
+                "y": 83.333,
+                "w": 98,
+                "h": 5.0
+              },
+              "btn_off": {
+                "x": 0,
+                "y": 88.889,
+                "w": 98,
+                "h": 5.0
+              },
+              "grp_shades": {
+                "x": 0,
+                "y": 94.444,
+                "w": 98,
+                "h": 5.0
+              },
+              "btn_shade_up": {
+                "x": 0,
+                "y": 0,
+                "w": 45,
+                "h": 100
+              },
+              "btn_shade_down": {
+                "x": 50,
+                "y": 0,
+                "w": 45,
+                "h": 100
+              }
+            },
+            "hidden": []
+          }
+        ]
+      },
+      {
+        "id": "nest_volume",
+        "name": "Volume",
+        "elements": [
+          {
+            "id": "fad_volume",
+            "type": "fader",
+            "label": "Volume",
+            "min": 0,
+            "max": 100,
+            "step": 1,
+            "unit": "%",
+            "bindings": {
+              "show": {
+                "value": {
+                  "source": "state",
+                  "key": "var.volume"
+                }
+              },
+              "do": {
+                "change": [
+                  {
+                    "action": "state.set",
+                    "key": "var.volume",
+                    "value": "$value"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "btn_mute",
+            "type": "button",
+            "label": "Mute",
+            "bindings": {
+              "do": {
+                "press": [
+                  {
+                    "action": "state.set",
+                    "key": "var.mute",
+                    "value": true,
+                    "mode": "toggle",
+                    "toggle_key": "var.mute",
+                    "toggle_value": true,
+                    "off_action": {
+                      "action": "state.set",
+                      "key": "var.mute",
+                      "value": false
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "layouts": [
+          {
+            "id": "landscape",
+            "orientation": "landscape",
+            "primary": true,
+            "placements": {
+              "fad_volume": {
+                "x": 0,
+                "y": 0.0,
+                "w": 98,
+                "h": 45.0
+              },
+              "btn_mute": {
+                "x": 0,
+                "y": 50.0,
+                "w": 98,
+                "h": 45.0
+              }
+            },
+            "hidden": []
+          }
+        ]
+      }
+    ]
+  },
+  "scripts": [],
+  "isc": {
+    "shared_state": [],
+    "auth_key": ""
+  },
+  "connections": {},
+  "plugins": {},
+  "device_groups": []
+}
