@@ -1,0 +1,8 @@
+{
+  "id": "musicassistant",
+  "name": "Music Assistant",
+  "version": "0.1.0",
+  "exec": "bin/musicassistant",
+  "devices": ["diamond3"],
+  "summary": "Browse and play your Music Assistant library on any player"
+}
